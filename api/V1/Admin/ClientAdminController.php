@@ -2824,7 +2824,11 @@ final class ClientAdminController extends BaseApiController
     /** @param array<string, mixed> $payload */
     private function encodeContractTermsPayload(array $payload): string
     {
-        return '__CONTRACT_PAYLOAD__\n' . json_encode(
+        if (array_key_exists('text', $payload)) {
+            $payload['text'] = $this->extractCanonicalContractText($payload['text']);
+        }
+
+        return "__CONTRACT_PAYLOAD__\n" . json_encode(
             $payload,
             JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES
         );
@@ -2870,6 +2874,11 @@ final class ClientAdminController extends BaseApiController
         }
 
         $json = trim(substr($terms, strlen('__CONTRACT_PAYLOAD__')));
+        if (str_starts_with($json, '\n')) {
+            $json = trim(substr($json, 2));
+        } elseif (str_starts_with($json, '\r\n')) {
+            $json = trim(substr($json, 4));
+        }
         $decoded = json_decode($json, true);
         if (!is_array($decoded)) {
             return [
@@ -2901,6 +2910,11 @@ final class ClientAdminController extends BaseApiController
         for ($depth = 0; $depth < 5; $depth++) {
             if (str_starts_with($candidate, '__CONTRACT_PAYLOAD__')) {
                 $candidate = trim(substr($candidate, strlen('__CONTRACT_PAYLOAD__')));
+                if (str_starts_with($candidate, '\n')) {
+                    $candidate = trim(substr($candidate, 2));
+                } elseif (str_starts_with($candidate, '\r\n')) {
+                    $candidate = trim(substr($candidate, 4));
+                }
                 continue;
             }
 
@@ -2933,18 +2947,25 @@ final class ClientAdminController extends BaseApiController
         $normalized = str_replace("\\\n", "\n", $normalized);
         $normalized = preg_replace('/(^|\n)\s*\\+\s*(?=\n|$)/', '$1', $normalized) ?? $normalized;
 
-        $payloadMarkers = [
-            '{"active":',
-            '{\\"active\\":',
-            ',"active":',
-            ',\\"active\\":',
+        $payloadPatterns = [
+            '/__CONTRACT_PAYLOAD__/',
+            '/"\s*,\s*"(?:builder_data|file|active|kind|title|text)"\s*:/',
+            '/,\s*"(?:builder_data|file|active|kind|title|text)"\s*:/',
+            '/\{\s*"(?:builder_data|file|active|kind|title|text)"\s*:/',
         ];
-        foreach ($payloadMarkers as $marker) {
-            $markerPos = strpos($normalized, $marker);
-            if ($markerPos !== false) {
-                $normalized = rtrim(substr($normalized, 0, $markerPos));
-                break;
+
+        $payloadStart = null;
+        foreach ($payloadPatterns as $pattern) {
+            if (preg_match($pattern, $normalized, $matches, PREG_OFFSET_CAPTURE) !== 1) {
+                continue;
             }
+
+            $position = (int) $matches[0][1];
+            $payloadStart = $payloadStart === null ? $position : min($payloadStart, $position);
+        }
+
+        if ($payloadStart !== null) {
+            $normalized = rtrim(substr($normalized, 0, $payloadStart));
         }
 
         return trim($normalized);

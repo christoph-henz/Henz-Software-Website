@@ -463,6 +463,11 @@ final class ContractPdfService
         for ($depth = 0; $depth < 5; $depth++) {
             if (str_starts_with($candidate, '__CONTRACT_PAYLOAD__')) {
                 $candidate = trim(substr($candidate, strlen('__CONTRACT_PAYLOAD__')));
+                if (str_starts_with($candidate, '\n')) {
+                    $candidate = trim(substr($candidate, 2));
+                } elseif (str_starts_with($candidate, '\r\n')) {
+                    $candidate = trim(substr($candidate, 4));
+                }
                 continue;
             }
 
@@ -480,18 +485,28 @@ final class ContractPdfService
             $candidate = $next;
         }
 
-        $payloadMarkers = [
-            '{"active":',
-            '{\\"active\\":',
-            ',"active":',
-            ',\\"active\\":',
+        $candidate = str_replace('\\"', '"', $candidate);
+        $candidate = str_replace("\\'", "'", $candidate);
+
+        $payloadPatterns = [
+            '/__CONTRACT_PAYLOAD__/',
+            '/"\s*,\s*"(?:builder_data|file|active|kind|title|text)"\s*:/',
+            '/,\s*"(?:builder_data|file|active|kind|title|text)"\s*:/',
+            '/\{\s*"(?:builder_data|file|active|kind|title|text)"\s*:/',
         ];
-        foreach ($payloadMarkers as $marker) {
-            $markerPos = strpos($candidate, $marker);
-            if ($markerPos !== false) {
-                $candidate = rtrim(substr($candidate, 0, $markerPos));
-                break;
+
+        $payloadStart = null;
+        foreach ($payloadPatterns as $pattern) {
+            if (preg_match($pattern, $candidate, $matches, PREG_OFFSET_CAPTURE) !== 1) {
+                continue;
             }
+
+            $position = (int) $matches[0][1];
+            $payloadStart = $payloadStart === null ? $position : min($payloadStart, $position);
+        }
+
+        if ($payloadStart !== null) {
+            $candidate = rtrim(substr($candidate, 0, $payloadStart));
         }
 
         return trim($candidate);
