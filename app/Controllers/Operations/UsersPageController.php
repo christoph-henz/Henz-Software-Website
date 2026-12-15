@@ -4,17 +4,17 @@ declare(strict_types=1);
 
 namespace App\Controllers\Operations;
 
-use App\Core\Database\Database;
 use App\Core\Http\Request;
 use App\Core\Http\Response;
 use App\Core\Security\CsrfTokenManager;
-use App\Core\Support\PermissionBits;
+use App\Core\Support\Authorization;
+use App\Repositories\RoleRepository;
 
 final class UsersPageController
 {
-    private const MANAGE_USERS_BIT = 256;
-    private const MANAGE_SETTINGS_BIT = 1024;
-    private const MANAGE_ADMIN_SETTINGS_BIT = 2048;
+    public function __construct(private readonly RoleRepository $roles)
+    {
+    }
 
     public function index(Request $request): Response
     {
@@ -22,24 +22,24 @@ final class UsersPageController
         $sessionKey = (string) config('admin.session_key', 'admin_user');
         $adminUser  = is_array($session[$sessionKey] ?? null) ? $session[$sessionKey] : [];
 
-        $roleMask  = (int) ($adminUser['role_mask'] ?? 0);
-        $manageBit = PermissionBits::resolve('manage_users', self::MANAGE_USERS_BIT);
-        $canManage = ($roleMask & $manageBit) !== 0;
+        $granted = is_array($adminUser['permissions'] ?? null) ? $adminUser['permissions'] : [];
+        $canManage = Authorization::check($granted, 'user.manage');
 
-        if (!$canManage) {
+        if (!Authorization::check($granted, 'user.view')) {
             return $this->renderError(403, 'Zugriff verweigert', 'Ihre Rolle berechtigt nicht zur Benutzerverwaltung.');
         }
-
-        $manageSettingsBit = PermissionBits::resolve('manage_settings', self::MANAGE_SETTINGS_BIT);
-        $manageAdminBit    = PermissionBits::resolve('manage_admin_settings', self::MANAGE_ADMIN_SETTINGS_BIT);
 
         $config                               = require base_path('public/ui/_config/operations/admin-users.php');
         $config['can_manage']                 = $canManage;
         $config['current_user_id']            = (int) ($adminUser['id'] ?? 0);
-        $config['current_role_mask']          = $roleMask;
-        $config['can_manage_settings']        = ($roleMask & $manageSettingsBit) !== 0;
-        $config['can_manage_admin_settings']  = ($roleMask & $manageAdminBit) !== 0;
-        $config['permission_catalog']         = $this->loadPermissionCatalog();
+        $config['current_permissions']        = $granted;
+        $config['can_manage_settings']        = Authorization::check($granted, 'setting.manage');
+        $config['can_manage_admin_settings']  = Authorization::check($granted, 'admin_setting.manage');
+        $config['role_catalog']               = $this->roles->all();
+        foreach ($config['role_catalog'] as &$role) {
+            $role['permissions'] = $this->roles->findPermissions((int) $role['id']);
+        }
+        unset($role);
 
         return $this->render('admin-users-page.php', [
             'pageTitle'    => 'Benutzerverwaltung – Henz Software',
@@ -58,35 +58,6 @@ final class UsersPageController
         $html = (string) ob_get_clean();
 
         return new Response($html, $code, ['Content-Type' => 'text/html; charset=utf-8']);
-    }
-
-    /** @return array<int, array<string, int|string>> */
-    private function loadPermissionCatalog(): array
-    {
-        $pdo = app(Database::class)->connection();
-
-        $stmt = $pdo->prepare(
-            'SELECT slug, name, bit_value, description
-             FROM permissions
-             WHERE bit_value > 0
-             ORDER BY bit_value ASC'
-        );
-        $stmt->execute();
-
-        $rows = $stmt->fetchAll(\PDO::FETCH_ASSOC);
-        if (!is_array($rows)) {
-            return [];
-        }
-
-        return array_values(array_map(
-            static fn (array $row): array => [
-                'slug' => (string) ($row['slug'] ?? ''),
-                'name' => (string) ($row['name'] ?? ''),
-                'bit_value' => (int) ($row['bit_value'] ?? 0),
-                'description' => (string) ($row['description'] ?? ''),
-            ],
-            $rows
-        ));
     }
 
     /** @param array<string, mixed> $data */

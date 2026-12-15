@@ -8,9 +8,29 @@ use App\Core\Exceptions\ValidationHttpException;
 use App\Core\Http\Request;
 use App\Core\Http\Response;
 use App\Core\Logging\Logger;
+use App\Core\Support\Authorization;
 
 abstract class BaseApiController
 {
+    /** @return array<int, string> */
+    protected function grantedPermissions(Request $request): array
+    {
+        $session = $request->session();
+        $sessionKey = (string) config('admin.session_key', 'admin_user');
+        $adminUser = is_array($session[$sessionKey] ?? null) ? $session[$sessionKey] : [];
+        $permissions = is_array($adminUser['permissions'] ?? null) ? $adminUser['permissions'] : [];
+
+        return array_values(array_filter(
+            array_map(static fn (mixed $permission): string => trim((string) $permission), $permissions),
+            static fn (string $permission): bool => $permission !== ''
+        ));
+    }
+
+    protected function hasPermission(Request $request, string $permission): bool
+    {
+        return Authorization::check($this->grantedPermissions($request), $permission);
+    }
+
     protected function ok(array $data, int $status = 200): Response
     {
         $this->logApiResponse($status, 'ok');

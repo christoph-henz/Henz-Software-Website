@@ -8,7 +8,8 @@ use App\Core\Database\Database;
 use App\Core\Http\Request;
 use App\Core\Http\Response;
 use App\Core\Security\CsrfTokenManager;
-use App\Core\Support\PermissionBits;
+use App\Core\Support\Authorization;
+use App\Repositories\PermissionRepository;
 use App\Services\ClientFieldEncryptionService;
 use DateTimeImmutable;
 use DateTimeZone;
@@ -17,14 +18,6 @@ use Throwable;
 
 final class AuthController
 {
-    private const VIEW_BOOKINGS_BIT = 1;
-    private const MANAGE_BOOKINGS_BIT = 2;
-    private const VIEW_CLIENTS_BIT = 8;
-    private const MANAGE_CLIENTS_BIT = 16;
-    private const VIEW_PAYMENTS_BIT = 32;
-    private const VIEW_PROJECTS_BIT = 256;
-    private const MANAGE_PROJECTS_BIT = 512;
-
     public function loginForm(Request $request): Response
     {
         $session = $request->session();
@@ -74,10 +67,14 @@ final class AuthController
 
         $user = db('users')
             ->where('email', $email)
-            ->select(['id', 'first_name', 'last_name', 'email', 'password_hash', 'role_mask', 'is_active'])
+            ->select(['id', 'first_name', 'last_name', 'email', 'password_hash', 'is_active'])
             ->first();
 
-        $loginErrorMessage = $this->determineLoginErrorMessage($user, $password);
+        $permissions = $user !== null
+            ? app(PermissionRepository::class)->effectiveSlugsForUser((int) $user['id'])
+            : [];
+
+        $loginErrorMessage = $this->determineLoginErrorMessage($user, $password, $permissions);
         if ($loginErrorMessage !== null) {
             return $this->render('admin-login-page.php', [
                 'pageTitle' => 'Admin Login – Henz Software',
@@ -88,15 +85,13 @@ final class AuthController
             ]);
         }
 
-        session_regenerate_id(true);
-
         $sessionKey = (string) config('admin.session_key', 'admin_user');
         $_SESSION[$sessionKey] = [
             'id' => (int) ($user['id'] ?? 0),
             'first_name' => (string) ($user['first_name'] ?? ''),
             'last_name' => (string) ($user['last_name'] ?? ''),
             'email' => (string) ($user['email'] ?? ''),
-            'role_mask' => (int) ($user['role_mask'] ?? 0),
+            'permissions' => $permissions,
             'logged_in_at' => date(DATE_ATOM),
         ];
 
@@ -110,35 +105,15 @@ final class AuthController
         $sessionKey = (string) config('admin.session_key', 'admin_user');
         $adminUser = is_array($session[$sessionKey] ?? null) ? $session[$sessionKey] : [];
 
-        $roleMask = (int) ($adminUser['role_mask'] ?? 0);
+        $granted = is_array($adminUser['permissions'] ?? null) ? $adminUser['permissions'] : [];
 
-        $viewBookingsBit = PermissionBits::resolve('view_bookings', self::VIEW_BOOKINGS_BIT);
-        $manageBookingsBit = PermissionBits::resolve('manage_bookings', self::MANAGE_BOOKINGS_BIT);
-        $viewClientsBit = PermissionBits::resolve('view_clients', self::VIEW_CLIENTS_BIT);
-        $manageClientsBit = PermissionBits::resolve('manage_clients', self::MANAGE_CLIENTS_BIT);
-        $viewPaymentsBit = PermissionBits::resolve('view_payments', self::VIEW_PAYMENTS_BIT);
-        $viewProjectsBit = max(
-            PermissionBits::resolve('view_project', self::VIEW_PROJECTS_BIT),
-            PermissionBits::resolve('view_projects', self::VIEW_PROJECTS_BIT)
-        );
-        $manageProjectsBit = PermissionBits::resolve('manage_projects', self::MANAGE_PROJECTS_BIT);
-        $viewFinancesBit = max(
-            PermissionBits::resolve('view_finance', 0),
-            PermissionBits::resolve('view_finances', 0)
-        );
-        $viewUsersBit = max(
-            PermissionBits::resolve('view_user', 0),
-            PermissionBits::resolve('view_users', 0)
-        );
-        $manageUsersBit = PermissionBits::resolve('manage_users', 0);
-
-        $canViewBookings = (($roleMask & $viewBookingsBit) !== 0) || (($roleMask & $manageBookingsBit) !== 0);
-        $canManageBookings = ($roleMask & $manageBookingsBit) !== 0;
-        $canViewClients = (($roleMask & $viewClientsBit) !== 0) || (($roleMask & $manageClientsBit) !== 0);
-        $canViewPayments = ($roleMask & $viewPaymentsBit) !== 0;
-        $canViewFinances = $viewFinancesBit > 0 && (($roleMask & $viewFinancesBit) !== 0);
-        $canViewUsers = (($viewUsersBit > 0) && (($roleMask & $viewUsersBit) !== 0)) || (($manageUsersBit > 0) && (($roleMask & $manageUsersBit) !== 0));
-        $canViewProjects = (($roleMask & $viewProjectsBit) !== 0) || (($roleMask & $manageProjectsBit) !== 0);
+        $canViewBookings = Authorization::check($granted, 'booking.view');
+        $canManageBookings = Authorization::check($granted, 'booking.manage');
+        $canViewClients = Authorization::check($granted, 'client.view');
+        $canViewPayments = Authorization::check($granted, 'payment.view');
+        $canViewFinances = Authorization::check($granted, 'finance.view');
+        $canViewUsers = Authorization::check($granted, 'user.view');
+        $canViewProjects = Authorization::check($granted, 'project.view');
         $canViewRevenue = $canViewPayments || $canViewFinances;
         $canViewKpiSection = $canViewProjects || $canViewRevenue || $canViewUsers;
         $canViewActivitySection = $canViewProjects || $canViewRevenue || $canViewUsers;
@@ -716,18 +691,13 @@ final class AuthController
         return $user !== null && (bool) ($user['is_active'] ?? false);
     }
 
-    private function hasLoginPermission(?array $user): bool
+    private function hasLoginPermission(?array $user, array $permissions): bool
     {
-        if ($user === null) {
-            return false;
-        }
-        $roleMask = (int) ($user['role_mask'] ?? 0);
-
-        // Any positive permission mask may access the admin login.
-        return $roleMask > 0;
+        // Any granted permission (via role or direct grant) may access the admin login.
+        return $user !== null && $permissions !== [];
     }
 
-    private function determineLoginErrorMessage(?array $user, string $password): ?string
+    private function determineLoginErrorMessage(?array $user, string $password, array $permissions): ?string
     {
         if ($user === null || !$this->verifyPassword($password, $user)) {
             return 'Anmeldung fehlgeschlagen. Bitte prüfen Sie E-Mail und Passwort.';
@@ -737,7 +707,7 @@ final class AuthController
             return 'Ihr Benutzerkonto ist derzeit deaktiviert. Bitte wenden Sie sich an den Administrator.';
         }
 
-        if (!$this->hasLoginPermission($user)) {
+        if (!$this->hasLoginPermission($user, $permissions)) {
             return 'Ihr Benutzerkonto hat keine Berechtigung für den Adminbereich.';
         }
 

@@ -83,7 +83,7 @@ final class FormRecordValidationService
                 continue;
             }
 
-            if ($type === 'letterhead') {
+            if (in_array($type, ['letterhead', 'static_text', 'article_list', 'menu_list'], true)) {
                 continue;
             }
 

@@ -16,6 +16,8 @@ class AdminSessionTemplatesUI {
     this.lastFocusedBeforeModal = null;
     this.editorIdCounter = 0;
     this.editorMode = 'visual';
+    this.suspendDraftSave = false;
+    this.catalogs = { articles: [], menus: [] };
     this.selectedEditorNode = { kind: 'letterhead' };
     this.activeSectionId = null;
     this.editorState = this.createEmptyEditorState();
@@ -27,6 +29,7 @@ class AdminSessionTemplatesUI {
 
     this.elements = this.cacheElements();
     this.bindEvents();
+    this.loadEditorCatalogs();
     this.loadTemplates();
     this.initializeFromConfig();
   }
@@ -101,7 +104,6 @@ class AdminSessionTemplatesUI {
       inspectorRoot: document.getElementById('templateEditorInspector'),
       paletteButtons: Array.from(document.querySelectorAll('.template-editor-palette-btn')),
 
-      notificationContainer: document.getElementById('notificationContainer')
     };
   }
 
@@ -298,6 +300,33 @@ class AdminSessionTemplatesUI {
     this.elements.inspectorRoot?.addEventListener('change', (e) => {
       this.handleInspectorInput(e.target);
     });
+
+    this.elements.schemaJsonInput?.addEventListener('input', () => {
+      if (this.editorMode === 'json') this.saveEditorDraft();
+    });
+  }
+
+  async loadEditorCatalogs() {
+    const catalogs = [
+      { key: 'articles', url: '/articles/data?status=ACTIVE', collection: 'articles' },
+      { key: 'menus', url: '/menus/data?status=ACTIVE', collection: 'menus' },
+      { key: 'media', url: '/images/data?is_active=1', collection: 'media' }
+    ];
+
+    await Promise.all(catalogs.map(async (catalog) => {
+      try {
+        const response = await fetch(catalog.url, { headers: { Accept: 'application/json' } });
+        if (!response.ok) return;
+        const payload = await response.json();
+        this.catalogs[catalog.key] = payload.data?.[catalog.collection]
+          || payload[catalog.collection]
+          || (Array.isArray(payload.data) ? payload.data : []);
+      } catch (_error) {
+        this.catalogs[catalog.key] = [];
+      }
+    }));
+
+    if (this.selectedEditorNode.kind === 'field' || this.selectedEditorNode.kind === 'letterhead') this.renderInspector();
   }
 
   async loadTemplates() {
@@ -581,6 +610,7 @@ class AdminSessionTemplatesUI {
   }
 
   async openPublishModal(preferredVersionId = null) {
+    this.suspendDraftSave = true;
     this.clearFormErrors();
     this.resetEditorState();
 
@@ -596,6 +626,9 @@ class AdminSessionTemplatesUI {
 
     this.syncJsonFromEditor();
     this.setEditorMode('visual');
+    this.restoreEditorDraft();
+    this.suspendDraftSave = false;
+    this.saveEditorDraft();
     this.openModal(this.elements.publishModal);
   }
 
@@ -738,7 +771,9 @@ class AdminSessionTemplatesUI {
       return;
     }
 
-    this.syncJsonFromEditor();
+    if (this.editorMode === 'visual') {
+      this.syncJsonFromEditor();
+    }
 
     if (this.elements.validateBeforePublish.checked && !this.validateSchemaJson()) {
       return;
@@ -761,6 +796,7 @@ class AdminSessionTemplatesUI {
         throw new Error(error.message || 'Fehler beim Veröffentlichen');
       }
 
+      this.clearEditorDraft();
       this.showNotification('Neue Version veröffentlicht', 'success');
       this.closeModal(this.elements.publishModal);
       await this.loadVersions(this.currentDetailTemplateId);
@@ -813,10 +849,16 @@ class AdminSessionTemplatesUI {
   }
 
   validateSchemaJson() {
+    if (this.editorMode === 'visual') {
+      this.syncJsonFromEditor();
+    }
+
     const input = this.elements.schemaJsonInput.value.trim();
 
     if (!input) {
-      this.setFieldError('errorSchemaJson', 'Schema-JSON ist erforderlich');
+      const message = 'Schema-JSON ist erforderlich';
+      this.setFieldError('errorSchemaJson', message);
+      this.showNotification(message, 'error');
       return false;
     }
 
@@ -839,7 +881,8 @@ class AdminSessionTemplatesUI {
       this.showNotification('Schema ist gültig', 'success');
       return true;
     } catch (error) {
-      this.setFieldError('errorSchemaJson', `JSON-Fehler: ${error.message}`);
+      this.setFieldError('errorSchemaJson', error.message);
+      this.showNotification(error.message, 'error');
       return false;
     }
   }
@@ -856,7 +899,7 @@ class AdminSessionTemplatesUI {
 
       const fieldKey = String(item.field_key || '').trim();
       const type = String(item.type || '').trim();
-      if (fieldKey !== '' && type !== '' && type !== 'section' && type !== 'letterhead') {
+      if (fieldKey !== '' && type !== '' && !['section', 'letterhead'].includes(type)) {
         return true;
       }
 
@@ -873,10 +916,19 @@ class AdminSessionTemplatesUI {
 
     return {
       letterhead: {
-        practice_name: 'Henz Software',
+        practice_name: 'Restaurant Dionysos',
         form_title: 'Formularname',
-        subtitle: 'Der Briefkopf steht immer am Anfang und bleibt als feste Kopfzone erhalten.',
-        context_line: AdminSessionTemplatesUI.AUTO_CONTEXT_LINE_TEMPLATE
+        subtitle: '',
+        context_line: AdminSessionTemplatesUI.AUTO_CONTEXT_LINE_TEMPLATE,
+        alignment: 'left',
+        show_practice_name: true,
+        show_form_title: true,
+        show_subtitle: true,
+        show_context_line: true,
+        watermark_enabled: false,
+        watermark_url: '',
+        watermark_opacity: 0.12,
+        watermark_width: 60
       },
       sections: [firstSection]
     };
@@ -893,7 +945,7 @@ class AdminSessionTemplatesUI {
     return {
       id: this.generateEditorId('section'),
       type: 'section',
-      label: label || 'Sektion',
+      label: label ?? 'Sektion',
       description: '',
       items: []
     };
@@ -907,7 +959,10 @@ class AdminSessionTemplatesUI {
       date: { label: 'Datumsfeld', placeholder: '' },
       radio: { label: 'Radio-Auswahl', options: ['Option 1', 'Option 2'] },
       checkbox_single: { label: 'Checkbox', options: ['Ja, bestätigen'] },
-      checkbox_multiple: { label: 'Mehrfachauswahl', options: ['Option 1', 'Option 2', 'Option 3'] }
+      checkbox_multiple: { label: 'Mehrfachauswahl', options: ['Option 1', 'Option 2', 'Option 3'] },
+      static_text: { label: 'Hinweistext', content: 'Hinweistext' },
+      article_list: { label: 'Artikel einblenden', selected_items: [] },
+      menu_list: { label: 'Menü einblenden', selected_items: [], menu_sort_order: 'menu', show_menu_title: true }
     };
     const fallback = defaults[type] || defaults.text;
 
@@ -920,7 +975,16 @@ class AdminSessionTemplatesUI {
       width: 'full',
       help_text: '',
       placeholder: fallback.placeholder || '',
-      options: Array.isArray(fallback.options) ? [...fallback.options] : []
+      options: Array.isArray(fallback.options) ? [...fallback.options] : [],
+      content: fallback.content || '',
+      font_size: 14,
+      alignment: 'left',
+      bold: false,
+      underline: false,
+      italic: false,
+      selected_items: Array.isArray(fallback.selected_items) ? [...fallback.selected_items] : [],
+      menu_sort_order: 'menu',
+      show_menu_title: true
     };
   }
 
@@ -943,6 +1007,8 @@ class AdminSessionTemplatesUI {
     if (!isVisual) {
       this.syncJsonFromEditor();
     }
+
+    this.saveEditorDraft();
   }
 
   renderEditor(options = {}) {
@@ -951,6 +1017,7 @@ class AdminSessionTemplatesUI {
     this.renderInspector();
     this.updateEditorActionState();
     this.syncJsonFromEditor();
+    this.saveEditorDraft();
 
     if (options.focusSnapshot) {
       this.restoreInspectorFocus(options.focusSnapshot);
@@ -991,17 +1058,30 @@ class AdminSessionTemplatesUI {
 
   renderLetterheadPreview() {
     const letterhead = this.editorState.letterhead;
+    const page = this.elements.visualView.querySelector('.template-editor-page');
+    page.querySelector('.template-editor-watermark')?.remove();
+    const watermarkUrl = this.safeMediaUrl(letterhead.watermark_url);
+    if (letterhead.watermark_enabled && watermarkUrl) {
+      const watermark = document.createElement('img');
+      watermark.className = 'template-editor-watermark';
+      watermark.src = watermarkUrl;
+      watermark.alt = '';
+      watermark.style.opacity = String(Math.max(0.02, Math.min(0.35, Number(letterhead.watermark_opacity) || 0.12)));
+      watermark.style.width = `${Math.max(20, Math.min(100, Number(letterhead.watermark_width) || 60))}%`;
+      page.prepend(watermark);
+    }
     this.elements.letterheadPreview.classList.toggle('is-selected', this.selectedEditorNode.kind === 'letterhead');
     this.elements.letterheadPreview.setAttribute('role', 'button');
     this.elements.letterheadPreview.setAttribute('tabindex', '0');
     this.elements.letterheadPreview.setAttribute('aria-label', 'Briefkopf bearbeiten');
     this.elements.letterheadPreview.innerHTML = `
       <div class="template-letterhead-topline">Briefkopf</div>
-      <div class="template-letterhead-practice">${this.escapeHtml(letterhead.practice_name)}</div>
-      <div class="template-letterhead-title">${this.escapeHtml(letterhead.form_title)}</div>
-      <div class="template-letterhead-subtitle">${this.escapeHtml(letterhead.subtitle)}</div>
-      <div class="template-letterhead-context">${this.escapeHtml(letterhead.context_line)}</div>
+      <div class="template-letterhead-practice">${letterhead.show_practice_name ? this.escapeHtml(letterhead.practice_name) : ''}</div>
+      <div class="template-letterhead-title">${letterhead.show_form_title ? this.escapeHtml(letterhead.form_title) : ''}</div>
+      <div class="template-letterhead-subtitle">${letterhead.show_subtitle ? this.escapeHtml(letterhead.subtitle) : ''}</div>
+      <div class="template-letterhead-context">${letterhead.show_context_line ? this.escapeHtml(letterhead.context_line) : ''}</div>
     `;
+    this.elements.letterheadPreview.style.textAlign = letterhead.alignment || 'left';
   }
 
   renderSections() {
@@ -1016,7 +1096,7 @@ class AdminSessionTemplatesUI {
           <div class="template-section-header">
             <div>
               <div class="template-section-kicker">Sektion ${sectionIndex + 1}</div>
-              <h4 class="template-section-title">${this.escapeHtml(section.label || 'Unbenannte Sektion')}</h4>
+              ${String(section.label || '').trim() ? `<h4 class="template-section-title">${this.escapeHtml(section.label)}</h4>` : ''}
               <p class="template-section-description">${this.escapeHtml(section.description || 'Felder werden standardmäßig untereinander erzeugt und können danach in ihrer Position angepasst werden.')}</p>
             </div>
             <div class="template-section-actions">
@@ -1078,6 +1158,24 @@ class AdminSessionTemplatesUI {
       `;
     }
 
+    if (field.type === 'static_text') {
+      const style = [
+        `font-size:${Math.max(8, Math.min(120, Number(field.font_size) || 14))}px`,
+        `text-align:${['left', 'center', 'right'].includes(field.alignment) ? field.alignment : 'left'}`,
+        field.bold ? 'font-weight:700' : '',
+        field.italic ? 'font-style:italic' : '',
+        field.underline ? 'text-decoration:underline' : ''
+      ].filter(Boolean).join(';');
+      return `<div class="template-static-text-preview" style="${style}">${this.escapeHtml(field.content || label).replace(/\n/g, '<br>')}</div>`;
+    }
+
+    if (field.type === 'article_list' || field.type === 'menu_list') {
+      if (field.type === 'menu_list') return this.renderMenuListPreview(field);
+      const items = Array.isArray(field.selected_items) ? field.selected_items : [];
+      const names = items.map((item) => typeof item === 'object' ? item.name : item).filter(Boolean);
+      return `<div class="template-content-block-preview"><strong>${this.escapeHtml(field.label || this.fieldTypeLabel(field.type))}</strong>${names.length ? `<ul>${names.map((name) => `<li>${this.escapeHtml(String(name))}</li>`).join('')}</ul>` : '<p>Noch keine Einträge ausgewählt.</p>'}</div>`;
+    }
+
     if (field.type === 'radio' || field.type === 'checkbox_multiple' || field.type === 'checkbox_single') {
       const inputType = field.type === 'radio' ? 'radio' : 'checkbox';
       const options = (field.options || []).map((option) => `
@@ -1107,10 +1205,24 @@ class AdminSessionTemplatesUI {
       this.elements.inspectorRoot.innerHTML = `
         <div class="template-inspector-section">
           <div class="template-inspector-kicker">Briefkopf</div>
-          ${this.renderInspectorInput('practice_name', 'Praxisname', letterhead.practice_name)}
+          ${this.renderInspectorInput('practice_name', 'Restaurantname', letterhead.practice_name)}
           ${this.renderInspectorInput('form_title', 'Formulartitel', letterhead.form_title)}
           ${this.renderInspectorTextarea('subtitle', 'Unterzeile', letterhead.subtitle, 3)}
-          ${this.renderInspectorReadonly('context_line', 'Kontextzeile (automatisch)', letterhead.context_line)}
+          ${this.renderInspectorTextarea('context_line', 'Dynamische Kontextzeile', letterhead.context_line, 2)}
+          <div class="template-inspector-hint">Platzhalter: {{name}}, {{created_date}}</div>
+          <label class="template-inspector-label"><span>Ausrichtung</span><select class="form-input" data-inspector-scope="letterhead" data-inspector-prop="alignment"><option value="left" ${letterhead.alignment === 'left' ? 'selected' : ''}>Links</option><option value="center" ${letterhead.alignment === 'center' ? 'selected' : ''}>Zentriert</option><option value="right" ${letterhead.alignment === 'right' ? 'selected' : ''}>Rechts</option></select></label>
+          ${this.renderInspectorCheckbox('show_practice_name', 'Absender anzeigen', letterhead.show_practice_name)}
+          ${this.renderInspectorCheckbox('show_form_title', 'Titel anzeigen', letterhead.show_form_title)}
+          ${this.renderInspectorCheckbox('show_subtitle', 'Unterzeile anzeigen', letterhead.show_subtitle)}
+          ${this.renderInspectorCheckbox('show_context_line', 'Kontextzeile anzeigen', letterhead.show_context_line)}
+          <hr>
+          <div class="template-inspector-kicker">Logo-Wasserzeichen</div>
+          ${this.renderInspectorCheckbox('watermark_enabled', 'Wasserzeichen aktivieren', letterhead.watermark_enabled)}
+          ${this.renderInspectorInput('watermark_url', 'Logo-URL', letterhead.watermark_url)}
+          ${this.renderWatermarkMediaSelection(letterhead.watermark_url)}
+          <div class="template-inspector-hint">Medienpfad, z. B. /storage/media/2026/01/logo.png</div>
+          ${this.renderInspectorNumber('watermark_opacity', 'Deckkraft (0,02-0,35)', letterhead.watermark_opacity, 0.02, 0.35, 0.01)}
+          ${this.renderInspectorNumber('watermark_width', 'Breite in %', letterhead.watermark_width, 20, 100, 1)}
         </div>
       `;
       return;
@@ -1137,8 +1249,9 @@ class AdminSessionTemplatesUI {
       if (!field) {
         return;
       }
+      const isDisplayOnly = ['static_text', 'article_list', 'menu_list'].includes(field.type);
 
-      const fieldTypeOptions = ['text', 'textarea', 'number', 'date', 'radio', 'checkbox_single', 'checkbox_multiple']
+      const fieldTypeOptions = ['text', 'textarea', 'number', 'date', 'radio', 'checkbox_single', 'checkbox_multiple', 'static_text', 'article_list', 'menu_list']
         .map((type) => `<option value="${type}" ${field.type === type ? 'selected' : ''}>${this.escapeHtml(this.fieldTypeLabel(type))}</option>`)
         .join('');
 
@@ -1153,6 +1266,15 @@ class AdminSessionTemplatesUI {
               ${fieldTypeOptions}
             </select>
           </label>
+          ${field.type === 'static_text' ? `
+            ${this.renderInspectorTextarea('content', 'Anzuzeigender Text', field.content || '', 5, 'field')}
+            ${this.renderInspectorNumber('font_size', 'Schriftgröße (px)', field.font_size || 14, 8, 120, 1, 'field')}
+            <label class="template-inspector-label"><span>Ausrichtung</span><select class="form-input" data-inspector-scope="field" data-inspector-prop="alignment"><option value="left" ${field.alignment === 'left' || !field.alignment ? 'selected' : ''}>Links</option><option value="center" ${field.alignment === 'center' ? 'selected' : ''}>Zentriert</option><option value="right" ${field.alignment === 'right' ? 'selected' : ''}>Rechts</option></select></label>
+            ${this.renderInspectorCheckbox('bold', 'Fett', field.bold, 'field')}
+            ${this.renderInspectorCheckbox('underline', 'Unterstrichen', field.underline, 'field')}
+            ${this.renderInspectorCheckbox('italic', 'Kursiv', field.italic, 'field')}
+          ` : ''}
+          ${field.type === 'article_list' || field.type === 'menu_list' ? this.renderCatalogSelection(field) : ''}
           <label class="template-inspector-label">
             <span>Layoutbreite</span>
             <select class="form-input" data-inspector-scope="field" data-inspector-prop="width">
@@ -1160,15 +1282,12 @@ class AdminSessionTemplatesUI {
               <option value="half" ${field.width === 'half' ? 'selected' : ''}>Halbe Breite</option>
             </select>
           </label>
-          ${this.renderInspectorInput('placeholder', 'Platzhalter', field.placeholder || '', 'field')}
-          ${this.renderInspectorTextarea('help_text', 'Hilfetext', field.help_text || '', 3, 'field')}
-          <label class="template-inspector-checkbox">
-            <input type="checkbox" data-inspector-scope="field" data-inspector-prop="required" ${field.required ? 'checked' : ''}>
-            <span>Pflichtfeld</span>
-          </label>
+          ${isDisplayOnly ? '' : this.renderInspectorInput('placeholder', 'Platzhalter', field.placeholder || '', 'field')}
+          ${isDisplayOnly ? '' : this.renderInspectorTextarea('help_text', 'Hilfetext', field.help_text || '', 3, 'field')}
+          ${isDisplayOnly ? '' : `<label class="template-inspector-checkbox"><input type="checkbox" data-inspector-scope="field" data-inspector-prop="required" ${field.required ? 'checked' : ''}><span>Pflichtfeld</span></label>`}
           ${this.fieldTypeSupportsOptions(field.type)
             ? this.renderInspectorTextarea('options', 'Optionen (eine pro Zeile)', (field.options || []).join('\n'), 6, 'field')
-            : '<div class="template-inspector-hint">Für diesen Feldtyp sind keine Auswahloptionen erforderlich.</div>'}
+            : (isDisplayOnly ? '' : '<div class="template-inspector-hint">Für diesen Feldtyp sind keine Auswahloptionen erforderlich.</div>')}
         </div>
       `;
       return;
@@ -1205,6 +1324,125 @@ class AdminSessionTemplatesUI {
     `;
   }
 
+  renderInspectorCheckbox(prop, label, checked, scope = 'letterhead') {
+    return `<label class="template-inspector-checkbox"><input type="checkbox" data-inspector-scope="${scope}" data-inspector-prop="${prop}" ${checked ? 'checked' : ''}><span>${this.escapeHtml(label)}</span></label>`;
+  }
+
+  renderInspectorNumber(prop, label, value, min, max, step, scope = 'letterhead') {
+    return `<label class="template-inspector-label"><span>${this.escapeHtml(label)}</span><input type="number" class="form-input" min="${min}" max="${max}" step="${step}" value="${this.escapeHtml(value)}" data-inspector-scope="${scope}" data-inspector-prop="${prop}"></label>`;
+  }
+
+  renderCatalogSelection(field) {
+    const key = field.type === 'article_list' ? 'articles' : 'menus';
+    const options = this.catalogs[key];
+    const selected = Array.isArray(field.selected_items) ? field.selected_items.map((item) => String(typeof item === 'object' ? item.id : item)) : [];
+    if (options.length === 0) return '<div class="template-inspector-hint">Keine Einträge verfügbar. Katalogrechte oder aktive Einträge prüfen.</div>';
+    const sortControl = field.type === 'menu_list'
+      ? `<label class="template-inspector-label"><span>Menüartikel sortieren</span><select class="form-input" data-inspector-scope="field" data-inspector-prop="menu_sort_order"><option value="menu" ${field.menu_sort_order === 'menu' ? 'selected' : ''}>Menüreihenfolge</option><option value="alphabetical" ${field.menu_sort_order === 'alphabetical' ? 'selected' : ''}>Alphabetisch</option><option value="plu" ${field.menu_sort_order === 'plu' ? 'selected' : ''}>PLU</option><option value="price" ${field.menu_sort_order === 'price' ? 'selected' : ''}>Preis</option></select></label>${this.renderInspectorCheckbox('show_menu_title', 'Menütitel anzeigen', field.show_menu_title !== false, 'field')}`
+      : '';
+    return `${sortControl}<div class="template-catalog-selection"><strong>${field.type === 'article_list' ? 'Artikel auswählen' : 'Menüs auswählen'}</strong>${options.map((item) => `<label><input type="checkbox" data-inspector-scope="field" data-inspector-prop="selected_items" value="${Number(item.id)}" ${selected.includes(String(item.id)) ? 'checked' : ''}><span>${this.escapeHtml(String(item.name || ''))}</span></label>`).join('')}</div>`;
+  }
+
+  renderMenuListPreview(field) {
+    const menus = Array.isArray(field.selected_items) ? field.selected_items : [];
+    const order = field.menu_sort_order || 'menu';
+    const menusHtml = menus.map((menu) => {
+      const articles = this.sortMenuArticles(Array.isArray(menu.articles) ? menu.articles : [], order);
+      const rows = articles.map((article, index) => `<li><span class="template-menu-preview-number">${index + 1}.</span><strong class="template-menu-preview-name">${this.escapeHtml(article.name || '')}</strong><small class="template-menu-preview-description">${this.escapeHtml(article.description || '')}</small><strong class="template-menu-preview-price">${this.escapeHtml(this.formatMenuPrice(article.base_price))}</strong></li>`).join('');
+      const title = field.show_menu_title !== false ? `<strong>${this.escapeHtml(menu.name || 'Menü')}</strong>` : '';
+      return `<div class="template-menu-preview">${title}${menu.description ? `<p>${this.escapeHtml(menu.description)}</p>` : ''}<ol>${rows || '<li>Keine Artikel zugeordnet.</li>'}</ol></div>`;
+    }).join('');
+    return `<div class="template-content-block-preview"><strong>${this.escapeHtml(field.label || 'Menü')}</strong>${menusHtml || '<p>Noch keine Menüs ausgewählt.</p>'}</div>`;
+  }
+
+  async loadSelectedMenuSnapshots(field, menus) {
+    const loadId = (Number(field.menuLoadId) || 0) + 1;
+    field.menuLoadId = loadId;
+
+    try {
+      const snapshots = await Promise.all(menus.map(async (menu) => {
+        const response = await fetch(`/menus/data/${Number(menu.id)}`, { headers: { Accept: 'application/json' } });
+        const payload = await response.json();
+        if (!response.ok) throw new Error(payload.message || `Menü „${menu.name}“ konnte nicht geladen werden.`);
+        const data = payload.data && typeof payload.data === 'object' ? payload.data : payload;
+        const detail = data.menu || data;
+        const sectionByMenuArticle = new Map();
+        (Array.isArray(detail.sections) ? detail.sections : []).forEach((section, sectionIndex) => {
+          (Array.isArray(section.articles) ? section.articles : []).forEach((assignment, articleIndex) => {
+            const menuArticle = assignment.menu_article || {};
+            if (menuArticle.id) sectionByMenuArticle.set(Number(menuArticle.id), {
+              section_name: String(section.name || ''),
+              sort_order: sectionIndex * 100000 + articleIndex
+            });
+          });
+        });
+
+        const menuArticles = Array.isArray(detail.menu_articles) ? detail.menu_articles : [];
+        const source = menuArticles.length ? menuArticles : (Array.isArray(detail.sections) ? detail.sections.flatMap((section) => section.articles || []).map((assignment) => assignment.menu_article || {}) : []);
+        const articles = source.map((menuArticle, index) => {
+          const article = menuArticle.article || {};
+          const section = sectionByMenuArticle.get(Number(menuArticle.id)) || {};
+          return {
+            id: Number(article.id || menuArticle.article_id || 0),
+            name: String(article.name || ''),
+            description: String(article.description || ''),
+            plu: article.plu !== undefined ? article.plu : null,
+            base_price: article.base_price !== undefined ? Number(article.base_price) : null,
+            section_name: section.section_name || '',
+            sort_order: section.sort_order !== undefined ? section.sort_order : index
+          };
+        }).filter((article) => article.name !== '');
+
+        return {
+          id: Number(detail.id || menu.id),
+          name: String(detail.name || menu.name || ''),
+          description: String(detail.description || ''),
+          articles
+        };
+      }));
+
+      const current = this.findField(this.selectedEditorNode.sectionId, this.selectedEditorNode.fieldId);
+      if (current !== field || field.menuLoadId !== loadId) return;
+      field.selected_items = snapshots;
+      this.renderSections();
+      this.syncJsonFromEditor();
+    } catch (error) {
+      this.showNotification(error.message || 'Menüartikel konnten nicht geladen werden.', 'error');
+    }
+  }
+
+  sortMenuArticles(articles, order) {
+    return [...articles].sort((left, right) => {
+      if (order === 'alphabetical') return String(left.name || '').localeCompare(String(right.name || ''), 'de');
+      if (order === 'plu') return (Number(left.plu) || 0) - (Number(right.plu) || 0) || String(left.name || '').localeCompare(String(right.name || ''), 'de');
+      if (order === 'price') return (Number(left.base_price) || 0) - (Number(right.base_price) || 0) || String(left.name || '').localeCompare(String(right.name || ''), 'de');
+      return (Number(left.sort_order) || 0) - (Number(right.sort_order) || 0) || String(left.name || '').localeCompare(String(right.name || ''), 'de');
+    });
+  }
+
+  formatMenuPrice(value) {
+    const price = Number(value);
+    return Number.isFinite(price) ? `${price.toFixed(2).replace('.', ',')} EUR` : '';
+  }
+
+  renderWatermarkMediaSelection(value) {
+    const assets = this.catalogs.media.filter((asset) => ['image/png', 'image/jpeg'].includes(String(asset.mime_type || '').toLowerCase()));
+    if (assets.length === 0) return '<div class="template-inspector-hint">Keine PNG-/JPEG-Logos verfügbar oder keine Medienrechte vorhanden.</div>';
+    const options = assets.map((asset) => {
+      const path = String(asset.filename || '').replace(/^\/+/, '');
+      const url = path ? `/storage/media/${path}` : '';
+      const name = String(asset.original_filename || asset.alt_text || path || 'Medium');
+      return `<option value="${this.escapeHtml(url)}" ${String(value || '') === url ? 'selected' : ''}>${this.escapeHtml(name)}</option>`;
+    }).join('');
+    return `<label class="template-inspector-label"><span>Logo aus Medienbibliothek</span><select class="form-input" data-inspector-scope="letterhead" data-inspector-prop="watermark_url"><option value="">Auswählen ...</option>${options}</select></label>`;
+  }
+
+  safeMediaUrl(value) {
+    const url = String(value || '').trim();
+    if (/^\/storage\/media\/[A-Za-z0-9._/-]+$/.test(url) && !url.includes('..')) return url;
+    return '';
+  }
+
   handleInspectorInput(target) {
     if (!(target instanceof HTMLElement)) {
       return;
@@ -1223,10 +1461,7 @@ class AdminSessionTemplatesUI {
       : target.value;
 
     if (scope === 'letterhead') {
-      if (prop === 'context_line') {
-        return;
-      }
-      this.editorState.letterhead[prop] = value;
+      this.editorState.letterhead[prop] = ['watermark_opacity', 'watermark_width'].includes(prop) ? Number(value) : value;
       this.renderEditor({ focusSnapshot });
       return;
     }
@@ -1251,12 +1486,33 @@ class AdminSessionTemplatesUI {
           .split('\n')
           .map((item) => item.trim())
           .filter(Boolean);
+      } else if (prop === 'selected_items') {
+        const selectedIds = Array.from(this.elements.inspectorRoot.querySelectorAll('[data-inspector-prop="selected_items"]:checked')).map((input) => Number(input.value));
+        const catalog = field.type === 'article_list' ? this.catalogs.articles : this.catalogs.menus;
+        if (field.type === 'menu_list') {
+          this.loadSelectedMenuSnapshots(field, catalog.filter((item) => selectedIds.includes(Number(item.id))));
+          return;
+        }
+        field.selected_items = catalog.filter((item) => selectedIds.includes(Number(item.id)));
+        this.renderSections();
+        this.syncJsonFromEditor();
+        return;
+      } else if (prop === 'menu_sort_order') {
+        field.menu_sort_order = ['menu', 'alphabetical', 'plu', 'price'].includes(value) ? value : 'menu';
+        this.renderSections();
+        this.syncJsonFromEditor();
+        return;
+      } else if (prop === 'font_size') {
+        field[prop] = Math.max(8, Math.min(120, Number(value) || 14));
       } else {
         field[prop] = value;
       }
 
       if (prop === 'type' && !this.fieldTypeSupportsOptions(field.type)) {
         field.options = [];
+      }
+      if (prop === 'type' && ['static_text', 'article_list', 'menu_list'].includes(field.type)) {
+        field.required = false;
       }
 
       if (prop === 'type' && this.fieldTypeSupportsOptions(field.type) && field.options.length === 0) {
@@ -1473,7 +1729,10 @@ class AdminSessionTemplatesUI {
       date: 'Datum',
       radio: 'Radio',
       checkbox_single: 'Checkbox (einzeln)',
-      checkbox_multiple: 'Checkbox (mehrfach)'
+      checkbox_multiple: 'Checkbox (mehrfach)',
+      static_text: 'Reiner Text',
+      article_list: 'Artikel anzeigen',
+      menu_list: 'Menü anzeigen'
     };
 
     return labels[type] || type;
@@ -1488,6 +1747,62 @@ class AdminSessionTemplatesUI {
     this.elements.schemaJsonInput.value = JSON.stringify(schema, null, 2);
   }
 
+  editorDraftStorageKey() {
+    return this.currentDetailTemplateId
+      ? `form-template-draft:${this.currentDetailTemplateId}`
+      : null;
+  }
+
+  saveEditorDraft() {
+    const storageKey = this.editorDraftStorageKey();
+    if (this.suspendDraftSave || !storageKey || !this.elements.schemaJsonInput) return;
+
+    try {
+      window.sessionStorage.setItem(storageKey, JSON.stringify({
+        schema_json: this.elements.schemaJsonInput.value,
+        editor_mode: this.editorMode
+      }));
+    } catch (_error) {
+      // Keep the editor usable when browser storage is unavailable.
+    }
+  }
+
+  restoreEditorDraft() {
+    const storageKey = this.editorDraftStorageKey();
+    if (!storageKey) return;
+
+    let draft;
+    try {
+      draft = JSON.parse(window.sessionStorage.getItem(storageKey) || 'null');
+    } catch (_error) {
+      return;
+    }
+
+    if (!draft || typeof draft.schema_json !== 'string') return;
+
+    const editorMode = draft.editor_mode === 'json' ? 'json' : 'visual';
+    try {
+      const schema = JSON.parse(draft.schema_json);
+      if (Array.isArray(schema)) this.applySchemaToEditor(schema);
+    } catch (_error) {
+      // Invalid JSON remains available in the JSON editor for correction.
+    }
+
+    this.setEditorMode(editorMode);
+    if (editorMode === 'json') this.elements.schemaJsonInput.value = draft.schema_json;
+  }
+
+  clearEditorDraft() {
+    const storageKey = this.editorDraftStorageKey();
+    if (!storageKey) return;
+
+    try {
+      window.sessionStorage.removeItem(storageKey);
+    } catch (_error) {
+      // Draft cleanup is best-effort when browser storage is unavailable.
+    }
+  }
+
   buildSchemaFromEditor() {
     const letterhead = {
       type: 'letterhead',
@@ -1496,7 +1811,16 @@ class AdminSessionTemplatesUI {
       practice_name: this.editorState.letterhead.practice_name,
       form_title: this.editorState.letterhead.form_title,
       subtitle: this.editorState.letterhead.subtitle,
-      context_line: AdminSessionTemplatesUI.AUTO_CONTEXT_LINE_TEMPLATE
+      context_line: this.editorState.letterhead.context_line,
+      alignment: this.editorState.letterhead.alignment,
+      show_practice_name: this.editorState.letterhead.show_practice_name,
+      show_form_title: this.editorState.letterhead.show_form_title,
+      show_subtitle: this.editorState.letterhead.show_subtitle,
+      show_context_line: this.editorState.letterhead.show_context_line,
+      watermark_enabled: this.editorState.letterhead.watermark_enabled,
+      watermark_url: this.editorState.letterhead.watermark_url,
+      watermark_opacity: Number(this.editorState.letterhead.watermark_opacity),
+      watermark_width: Number(this.editorState.letterhead.watermark_width)
     };
 
     const sections = this.editorState.sections.map((section) => ({
@@ -1514,6 +1838,15 @@ class AdminSessionTemplatesUI {
         help_text: field.help_text,
         placeholder: field.placeholder,
         options: this.fieldTypeSupportsOptions(field.type) ? [...(field.options || [])] : [],
+        content: field.content || '',
+        font_size: Number(field.font_size) || 14,
+        alignment: ['left', 'center', 'right'].includes(field.alignment) ? field.alignment : 'left',
+        bold: !!field.bold,
+        underline: !!field.underline,
+        italic: !!field.italic,
+        selected_items: Array.isArray(field.selected_items) ? [...field.selected_items] : [],
+        menu_sort_order: field.menu_sort_order || 'menu',
+        show_menu_title: field.type === 'menu_list' ? field.show_menu_title !== false : false,
         position: index + 1
       }))
     }));
@@ -1561,12 +1894,19 @@ class AdminSessionTemplatesUI {
         state.letterhead.practice_name = String(item.practice_name || state.letterhead.practice_name);
         state.letterhead.form_title = String(item.form_title || item.label || state.letterhead.form_title);
         state.letterhead.subtitle = String(item.subtitle || state.letterhead.subtitle);
-        state.letterhead.context_line = AdminSessionTemplatesUI.AUTO_CONTEXT_LINE_TEMPLATE;
+        state.letterhead.context_line = String(item.context_line ?? state.letterhead.context_line);
+        state.letterhead.alignment = ['left', 'center', 'right'].includes(item.alignment) ? item.alignment : 'left';
+        ['show_practice_name', 'show_form_title', 'show_subtitle', 'show_context_line', 'watermark_enabled'].forEach((key) => {
+          if (Object.prototype.hasOwnProperty.call(item, key)) state.letterhead[key] = !!item[key];
+        });
+        state.letterhead.watermark_url = String(item.watermark_url || '');
+        state.letterhead.watermark_opacity = Number(item.watermark_opacity) || 0.12;
+        state.letterhead.watermark_width = Number(item.watermark_width) || 60;
         return;
       }
 
       if (item.type === 'section') {
-        const section = this.createSection(String(item.label || 'Sektion'));
+        const section = this.createSection(String(item.label ?? 'Sektion'));
         section.description = String(item.description || '');
         section.items = Array.isArray(item.items)
           ? item.items
@@ -1600,13 +1940,22 @@ class AdminSessionTemplatesUI {
       field_key: String(field.field_key || '').trim() || this.generateEditorId('field_key'),
       label: String(field.label || 'Neues Feld'),
       type: String(field.type || 'text'),
-      required: !!field.required,
+      required: !['static_text', 'article_list', 'menu_list'].includes(String(field.type || '').toLowerCase()) && !!field.required,
       width: field.width === 'half' ? 'half' : 'full',
       help_text: String(field.help_text || ''),
       placeholder: String(field.placeholder || ''),
       options: Array.isArray(field.options)
         ? field.options.map((option) => String(option)).filter(Boolean)
-        : []
+        : [],
+      content: String(field.content || ''),
+      font_size: Number(field.font_size) || 14,
+      alignment: ['left', 'center', 'right'].includes(field.alignment) ? field.alignment : 'left',
+      bold: !!field.bold,
+      underline: !!field.underline,
+      italic: !!field.italic,
+      selected_items: Array.isArray(field.selected_items) ? field.selected_items : [],
+      menu_sort_order: ['menu', 'alphabetical', 'plu', 'price'].includes(field.menu_sort_order) ? field.menu_sort_order : 'menu',
+      show_menu_title: String(field.type || '').toLowerCase() === 'menu_list' ? field.show_menu_title !== false : false
     };
   }
 
@@ -1771,16 +2120,9 @@ class AdminSessionTemplatesUI {
   }
 
   showNotification(message, type = 'info') {
-    const notification = document.createElement('div');
-    notification.className = `notification notification-${type}`;
-    notification.setAttribute('role', 'status');
-    notification.textContent = message;
-
-    this.elements.notificationContainer.appendChild(notification);
-
-    setTimeout(() => {
-      notification.remove();
-    }, 5000);
+    if (typeof window.adminShowNotification === 'function') {
+      window.adminShowNotification(type, message);
+    }
   }
 
   formatDate(dateString) {

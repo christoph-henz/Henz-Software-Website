@@ -10,14 +10,11 @@ use App\Core\Http\Response;
 use App\Services\ClientFieldEncryptionService;
 use App\Services\BookingStatusManager;
 use App\Services\EmailAutomationService;
-use App\Core\Support\PermissionBits;
 use DateTimeImmutable;
 use DateTimeZone;
 
 final class AppointmentStatusController extends BaseApiController
 {
-    private const MANAGE_BOOKINGS_MASK = 2;
-
     /**
      * PATCH /v1/admin/appointments/{id}/status
      *
@@ -206,7 +203,7 @@ final class AppointmentStatusController extends BaseApiController
             $updateData['cancelled_at'] = null;
             $updateData['cancellation_reason'] = $reason !== '' ? $reason : null;
         } elseif ($newStatus === 'pending') {
-            if (!BookingStatusManager::canRevertStatus($this->getUserRoleMask($request))) {
+            if (!$this->hasPermission($request, 'booking.manage')) {
                 return $this->fail('Forbidden', 403, [
                     'permission' => ['revert_booking_status_required'],
                 ]);
@@ -421,31 +418,7 @@ final class AppointmentStatusController extends BaseApiController
 
     private function canManageBookings(Request $request): bool
     {
-        $session = $request->session();
-        $sessionKey = (string) config('admin.session_key', 'admin_user');
-        $adminUser = $session[$sessionKey] ?? null;
-
-        if (!is_array($adminUser)) {
-            return false;
-        }
-
-        $roleMask = (int) ($adminUser['role_mask'] ?? 0);
-        $requiredMask = PermissionBits::resolve('manage_bookings', self::MANAGE_BOOKINGS_MASK);
-
-        return ($roleMask & $requiredMask) !== 0;
-    }
-
-    private function getUserRoleMask(Request $request): int
-    {
-        $session = $request->session();
-        $sessionKey = (string) config('admin.session_key', 'admin_user');
-        $adminUser = $session[$sessionKey] ?? null;
-
-        if (!is_array($adminUser)) {
-            return 0;
-        }
-
-        return (int) ($adminUser['role_mask'] ?? 0);
+        return $this->hasPermission($request, 'booking.manage');
     }
 
     private function getUserId(Request $request): ?int

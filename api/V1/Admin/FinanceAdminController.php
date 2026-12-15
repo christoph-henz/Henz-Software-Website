@@ -10,45 +10,21 @@ use App\Core\Http\Response;
 use App\Services\ClientFieldEncryptionService;
 use App\Services\EmailAutomationService;
 use App\Services\InvoicePdfService;
-use App\Core\Support\PermissionBits;
 use DateTimeImmutable;
 use DateTimeZone;
 final class FinanceAdminController extends BaseApiController
 {
-    private const VIEW_PROJECT_MASK = 1;
-    private const MANAGE_PROJECT_MASK = 2;
-
     private ?bool $invoiceTableAvailable = null;
     private ?bool $invoicePdfColumnAvailable = null;
 
     private function canViewProjects(Request $request): bool
     {
-        $roleMask = $this->getUserRoleMask($request);
-        $viewMask = PermissionBits::resolve('view_projects', self::VIEW_PROJECT_MASK);
-        $manageMask = PermissionBits::resolve('manage_projects', self::MANAGE_PROJECT_MASK);
-
-        return ($roleMask & $viewMask) !== 0 || ($roleMask & $manageMask) !== 0;
+        return $this->hasPermission($request, 'project.view');
     }
 
     private function canManageProjects(Request $request): bool
     {
-        $roleMask = $this->getUserRoleMask($request);
-        $manageMask = PermissionBits::resolve('manage_projects', self::MANAGE_PROJECT_MASK);
-
-        return ($roleMask & $manageMask) !== 0;
-    }
-
-    private function getUserRoleMask(Request $request): int
-    {
-        $session = $request->session();
-        $sessionKey = (string) config('admin.session_key', 'admin_user');
-        $adminUser = $session[$sessionKey] ?? null;
-
-        if (!is_array($adminUser)) {
-            return 0;
-        }
-
-        return (int) ($adminUser['role_mask'] ?? 0);
+        return $this->hasPermission($request, 'project.manage');
     }
 
     private function getUserId(Request $request): ?int

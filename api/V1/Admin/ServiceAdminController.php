@@ -11,8 +11,6 @@ use App\Core\Http\Response;
 
 final class ServiceAdminController extends BaseApiController
 {
-    private const MANAGE_SERVICES_BIT = 8192;
-
     public function services(Request $request): Response
     {
         if (!$this->canManageServices($request)) {
@@ -453,6 +451,11 @@ final class ServiceAdminController extends BaseApiController
 
         $id = (int) $pdo->lastInsertId();
         $row = $this->fetchReferencedProjectRow($id);
+        $structure = json_decode($structurePayload, true);
+        if (!is_array($structure) || $structure === []) {
+            $structure = project_page_default_payload($row ?? [])['structure'];
+        }
+        ensure_structured_page_media_assignments('project', $projectSlug, $structure);
 
         return $this->ok([
             'referenced_project' => self::formatReferencedProjectRow($row ?? []),
@@ -548,7 +551,20 @@ final class ServiceAdminController extends BaseApiController
             ':id' => $id,
         ]);
 
+        $previousSlug = trim((string) ($existing['project_slug'] ?? $existing['slug'] ?? ''));
+        if ($previousSlug !== '' && $previousSlug !== $projectSlug) {
+            db('page_media_assignments')
+                ->where('page_key', 'project')
+                ->where('section_key', $previousSlug)
+                ->update(['section_key' => $projectSlug]);
+        }
+
         $row = $this->fetchReferencedProjectRow($id);
+        $structure = json_decode($structurePayload, true);
+        if (!is_array($structure) || $structure === []) {
+            $structure = project_page_default_payload($row ?? $existing)['structure'];
+        }
+        ensure_structured_page_media_assignments('project', $projectSlug, $structure);
 
         return $this->ok([
             'referenced_project' => self::formatReferencedProjectRow($row ?? $existing),
@@ -557,15 +573,7 @@ final class ServiceAdminController extends BaseApiController
 
     private function canManageServices(Request $request): bool
     {
-        return ($this->actorRoleMask($request) & self::MANAGE_SERVICES_BIT) !== 0;
-    }
-
-    private function actorRoleMask(Request $request): int
-    {
-        $sessionKey = (string) config('admin.session_key', 'admin_user');
-        $adminUser = $request->session()[$sessionKey] ?? [];
-
-        return (int) ($adminUser['role_mask'] ?? 0);
+        return $this->hasPermission($request, 'service.manage');
     }
 
     /** @return array<string, true> */

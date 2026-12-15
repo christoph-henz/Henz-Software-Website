@@ -6,8 +6,8 @@ return [
     'data_url'                   => '/users/data',
     'per_page'                   => 20,
     'can_manage'                 => false, // overridden by UsersPageController
-    'current_role_mask'          => 0,
+    'current_permissions'        => [],
+    'role_catalog'               => [],
     'can_manage_settings'        => false,
     'can_manage_admin_settings'  => false,
-    'permission_catalog'         => [],
 ];

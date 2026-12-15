@@ -7,12 +7,10 @@ namespace App\Controllers\Operations;
 use App\Core\Http\Request;
 use App\Core\Http\Response;
 use App\Core\Security\CsrfTokenManager;
-use App\Core\Support\PermissionBits;
+use App\Core\Support\Authorization;
 
 final class ServicesPageController
 {
-    private const MANAGE_SERVICES_BIT = 8192;
-
     public function index(Request $request): Response
     {
         return $this->renderPage($request, null);
@@ -40,9 +38,8 @@ final class ServicesPageController
         $sessionKey = (string) config('admin.session_key', 'admin_user');
         $adminUser = is_array($session[$sessionKey] ?? null) ? $session[$sessionKey] : [];
 
-        $roleMask = (int) ($adminUser['role_mask'] ?? 0);
-        $manageBit = PermissionBits::resolve('manage_services', self::MANAGE_SERVICES_BIT);
-        $canManage = (($roleMask & $manageBit) !== 0);
+        $permissions = is_array($adminUser['permissions'] ?? null) ? $adminUser['permissions'] : [];
+        $canManage = Authorization::check($permissions, 'service.manage');
 
         if (!$canManage) {
             return $this->renderError(403, 'Zugriff verweigert', 'Ihre Rolle berechtigt nicht zur Serviceverwaltung.');

@@ -13,17 +13,21 @@ final class AdminApiMiddleware implements MiddlewareInterface
     public function handle(Request $request, callable $next): Response
     {
         if ((bool) config('app.debug', false)) {
-            $testRoleMask = trim((string) $request->header('x-admin-test-rolemask', ''));
-            if ($testRoleMask !== '' && is_numeric($testRoleMask)) {
+            $testPermissions = trim((string) $request->header('x-admin-test-permissions', ''));
+            if ($testPermissions !== '') {
                 $session = $request->session();
                 $sessionKey = (string) config('admin.session_key', 'admin_user');
+                $permissions = array_values(array_filter(array_map(
+                    'trim',
+                    explode(',', $testPermissions)
+                )));
 
                 $_SESSION[$sessionKey] = [
                     'id' => null,
                     'first_name' => 'Debug',
                     'last_name' => 'TestAdmin',
                     'email' => 'debug-admin@test.local',
-                    'role_mask' => (int) $testRoleMask,
+                    'permissions' => $permissions,
                     'logged_in_at' => date(DATE_ATOM),
                 ];
 

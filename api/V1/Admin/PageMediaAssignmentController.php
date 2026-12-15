@@ -7,7 +7,6 @@ namespace App\Controllers\Api\V1\Admin;
 use App\Core\Http\Response;
 use App\Core\Http\Request;
 use App\Controllers\Api\BaseApiController;
-use App\Core\Support\PermissionBits;
 
 class PageMediaAssignmentController extends BaseApiController
 {
@@ -393,22 +392,6 @@ class PageMediaAssignmentController extends BaseApiController
 
     private function canManageMedia(Request $request): bool
     {
-        $roleMask = $this->getUserRoleMask($request);
-        $manageMask = PermissionBits::resolve('manage_media', 4096);
-
-        return ($roleMask & $manageMask) !== 0;
-    }
-
-    private function getUserRoleMask(Request $request): int
-    {
-        $session = $request->session();
-        $sessionKey = (string) config('admin.session_key', 'admin_user');
-        $adminUser = $session[$sessionKey] ?? null;
-
-        if (!is_array($adminUser)) {
-            return 0;
-        }
-
-        return (int) ($adminUser['role_mask'] ?? 0);
+        return $this->hasPermission($request, 'media.manage');
     }
 }

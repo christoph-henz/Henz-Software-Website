@@ -500,11 +500,126 @@ textarea.form-input {
 }
 
 .template-editor-page {
+  position: relative;
+  overflow: hidden;
   border: 1px dashed rgba(90, 116, 148, 0.28);
   border-radius: 12px;
   min-height: 420px;
   padding: 12px;
   background: var(--template-soft);
+}
+
+.template-editor-watermark {
+  position: absolute;
+  z-index: 0;
+  top: 50%;
+  left: 50%;
+  max-height: 82%;
+  object-fit: contain;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.template-editor-letterhead,
+.template-editor-sections {
+  position: relative;
+  z-index: 1;
+}
+
+.template-static-text-preview {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.template-content-block-preview {
+  border: 1px dashed var(--template-border);
+  border-radius: 8px;
+  padding: 10px;
+}
+
+.template-content-block-preview ul {
+  margin: 6px 0 0;
+  padding-left: 20px;
+}
+
+.template-content-block-preview p {
+  margin: 5px 0 0;
+  color: var(--template-muted);
+  font-size: 0.76rem;
+}
+
+.template-menu-preview {
+  margin-top: 8px;
+}
+
+.template-menu-preview > p {
+  margin: 3px 0 6px;
+  color: var(--template-muted);
+  font-size: 0.76rem;
+}
+
+.template-menu-preview ol {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.template-menu-preview ol li {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) max-content;
+  grid-template-rows: auto auto;
+  column-gap: 8px;
+  row-gap: 1px;
+}
+
+.template-menu-preview-number {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+  font-size: 1.2rem;
+  font-weight: 700;
+}
+
+.template-menu-preview-name {
+  grid-column: 2;
+  grid-row: 1;
+  min-width: 0;
+  font-size: 1.4rem;
+}
+
+.template-menu-preview-description {
+  grid-column: 2;
+  grid-row: 2;
+  color: var(--template-muted);
+  font-size: 1.1rem;
+}
+
+.template-menu-preview-price {
+  grid-column: 3;
+  grid-row: 1 / span 2;
+  align-self: center;
+  text-align: right;
+  font-size: 1.35rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.template-catalog-selection {
+  display: grid;
+  gap: 6px;
+  max-height: 230px;
+  overflow: auto;
+  padding: 8px;
+  border: 1px solid var(--template-border);
+  border-radius: 8px;
+}
+
+.template-catalog-selection label {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 0.78rem;
 }
 
 .template-editor-letterhead,

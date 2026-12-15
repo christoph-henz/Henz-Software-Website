@@ -7,12 +7,10 @@ namespace App\Controllers\Operations;
 use App\Core\Http\Request;
 use App\Core\Http\Response;
 use App\Core\Security\CsrfTokenManager;
-use App\Core\Support\PermissionBits;
+use App\Core\Support\Authorization;
 
 final class FormTemplatesPageController
 {
-    private const MANAGE_FORM_TEMPLATES_BIT = 33554432;
-
     public function index(Request $request): Response
     {
         return $this->renderPage($request, null, false, 'overview', null);
@@ -55,9 +53,8 @@ final class FormTemplatesPageController
         $sessionKey = (string) config('admin.session_key', 'admin_user');
         $adminUser = is_array($session[$sessionKey] ?? null) ? $session[$sessionKey] : [];
 
-        $roleMask = (int) ($adminUser['role_mask'] ?? 0);
-        $manageBit = PermissionBits::resolve('manage_form_templates', self::MANAGE_FORM_TEMPLATES_BIT);
-        $canManage = (($roleMask & $manageBit) !== 0);
+        $granted = is_array($adminUser['permissions'] ?? null) ? $adminUser['permissions'] : [];
+        $canManage = Authorization::check($granted, 'form_template.manage');
 
         if (!$canManage) {
             return $this->renderError(403, 'Zugriff verweigert', 'Ihre Rolle berechtigt nicht zur Formularverwaltung.');

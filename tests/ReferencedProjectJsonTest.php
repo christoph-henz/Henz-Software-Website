@@ -82,11 +82,11 @@ try {
     $request = static fn (array $payload): Request => new Request(
         [], [], [], [], [], ['REQUEST_METHOD' => 'POST'], json_encode($payload, JSON_THROW_ON_ERROR)
     );
-    $_SESSION['admin_user'] = ['role_mask' => 0];
+    $_SESSION['admin_user'] = ['permissions' => []];
     $response = $controller->previewReferencedProject($request(['structure' => '[]', 'data' => '{}']));
     $check($response->statusCode() === 403, 'Preview must enforce permissions');
 
-    $_SESSION['admin_user'] = ['role_mask' => 8192];
+    $_SESSION['admin_user'] = ['permissions' => ['service.manage']];
     $response = $controller->previewReferencedProject($request(['structure' => '{}', 'data' => '{}']));
     $check($response->statusCode() === 422, 'Preview must validate JSON root shapes');
 

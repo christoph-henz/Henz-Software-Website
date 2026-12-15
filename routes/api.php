@@ -21,7 +21,7 @@ use App\Core\Http\Request;
 use App\Core\Http\Response;
 use App\Core\Routing\RouterFacade as Router;
 use App\Core\Routing\Router as RouterInstance;
-use App\Core\Support\PermissionBits;
+use App\Core\Support\Authorization;
 
 if (!function_exists('apiSwaggerNotFound')) {
     function apiSwaggerNotFound(string $reason = 'not_found'): Response
@@ -50,15 +50,16 @@ if (!function_exists('apiSwaggerAccessReason')) {
             return 'session_cookie_missing';
         }
 
-        $sessionKey = (string) config('operations.session_key', 'operations_user');
+        $sessionKey = (string) config('admin.session_key', 'admin_user');
         $operationsUser = $request->session()[$sessionKey] ?? [];
         if (!is_array($operationsUser) || $operationsUser === []) {
             return 'session_user_missing';
         }
 
-        $roleMask = (int) ($operationsUser['role_mask'] ?? 0);
-        $bit = PermissionBits::resolve('manage_admin_settings', 2048);
-        if (($roleMask & $bit) === 0) {
+        $permissions = is_array($operationsUser['permissions'] ?? null)
+            ? $operationsUser['permissions']
+            : [];
+        if (!Authorization::check($permissions, 'admin_setting.manage')) {
             return 'permission_missing';
         }
 

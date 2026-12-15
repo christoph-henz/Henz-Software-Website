@@ -8,18 +8,24 @@ use App\Controllers\Api\BaseApiController;
 use App\Core\Database\Database;
 use App\Core\Http\Request;
 use App\Core\Http\Response;
-use App\Core\Support\PermissionBits;
+use App\Core\Support\Authorization;
+use App\Repositories\RoleRepository;
+use App\Repositories\PermissionRepository;
 
 final class UserAdminController extends BaseApiController
 {
-    private const MANAGE_USERS_BIT = 256;
-    private const MANAGE_ADMIN_SETTINGS_BIT = 2048;
+    public function __construct(
+        private readonly RoleRepository $roles,
+        private readonly PermissionRepository $permissions,
+    )
+    {
+    }
 
     // ── List ─────────────────────────────────────────────────────────────────
 
     public function index(Request $request): Response
     {
-        if (!$this->canManageUsers($request)) {
+        if (!$this->hasPermission($request, 'user.view')) {
             return $this->fail('Forbidden', 403, ['permission' => ['insufficient_role']]);
         }
 
@@ -33,12 +39,20 @@ final class UserAdminController extends BaseApiController
         $where    = 'WHERE u.deleted_at IS NULL';
         $bindings = [];
 
-        // Users without manage_admin_settings must not see users that have it.
-        $actorMask       = $this->actorRoleMask($request);
-        $adminSettingsBit = PermissionBits::resolve('manage_admin_settings', self::MANAGE_ADMIN_SETTINGS_BIT);
-        if (($actorMask & $adminSettingsBit) === 0) {
-            $where .= ' AND (u.role_mask & :admin_bit) = 0';
-            $bindings[':admin_bit'] = $adminSettingsBit;
+        // Users without admin_setting.manage must not see users that have it.
+        if (!$this->hasPermission($request, 'admin_setting.manage')) {
+            $where .= ' AND u.id NOT IN (
+                SELECT ur.user_id FROM user_roles ur
+                INNER JOIN role_permissions rp ON rp.role_id = ur.role_id
+                INNER JOIN permissions p ON p.id = rp.permission_id
+                WHERE p.slug = :admin_slug_role
+                UNION
+                SELECT up.user_id FROM user_permissions up
+                INNER JOIN permissions p2 ON p2.id = up.permission_id
+                WHERE p2.slug = :admin_slug_direct
+            )';
+            $bindings[':admin_slug_role'] = 'admin_setting.manage';
+            $bindings[':admin_slug_direct'] = 'admin_setting.manage';
         }
 
         if ($search !== '') {
@@ -55,7 +69,7 @@ final class UserAdminController extends BaseApiController
 
         $stmt = $pdo->prepare(
             "SELECT u.id, u.first_name, u.last_name, u.email,
-                    u.role_mask, u.is_active, u.last_login_at, u.created_at
+                    u.is_active, u.last_login_at, u.created_at
              FROM users u $where
              ORDER BY u.created_at DESC
              LIMIT :limit OFFSET :offset"
@@ -88,16 +102,22 @@ final class UserAdminController extends BaseApiController
 
     public function store(Request $request): Response
     {
-        if (!$this->canManageUsers($request)) {
+        if (!$this->hasPermission($request, 'user.manage')) {
             return $this->fail('Forbidden', 403, ['permission' => ['insufficient_role']]);
         }
 
         $firstName = trim((string) $request->input('first_name', ''));
         $lastName  = trim((string) $request->input('last_name', ''));
         $email     = strtolower(trim((string) $request->input('email', '')));
-        $roleMask  = (int) $request->input('role_mask', 0);
+        $roleIds   = array_values(array_unique(array_map('intval', (array) $request->input('role_ids', []))));
+        $permissionIds = array_values(array_unique(array_map('intval', (array) $request->input('permission_ids', []))));
 
         $errors = [];
+        foreach (['role_ids', 'permission_ids'] as $field) {
+            if (!$this->validAssignmentInput($request->input($field, []))) {
+                $errors[$field][] = 'invalid';
+            }
+        }
         if ($firstName === '') {
             $errors['first_name'][] = 'required';
         }
@@ -109,10 +129,11 @@ final class UserAdminController extends BaseApiController
         } elseif (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
             $errors['email'][] = 'invalid';
         }
-        if ($roleMask < 0) {
-            $errors['role_mask'][] = 'invalid';
-        } elseif (!$this->canAssignRoleMask($request, $roleMask)) {
-            $errors['role_mask'][] = 'forbidden_bits';
+        if ($roleIds !== [] && !$this->canAssignRoles($request, $roleIds)) {
+            $errors['role_ids'][] = 'forbidden_roles';
+        }
+        if (!$this->canAssignPermissions($request, $permissionIds)) {
+            $errors['permission_ids'][] = 'forbidden_permissions';
         }
         if ($errors !== []) {
             return $this->fail('Validation failed', 422, $errors);
@@ -126,26 +147,35 @@ final class UserAdminController extends BaseApiController
             return $this->fail('Validation failed', 422, ['email' => ['already_exists']]);
         }
 
-        $now = date('Y-m-d H:i:s');
-        $ins = $pdo->prepare(
-            'INSERT INTO users (first_name, last_name, email, password_hash, role_mask, is_active, created_at, updated_at)
-             VALUES (:fn, :ln, :email, :ph, :rm, 0, :ca, :ua)'
-        );
-        $ins->execute([
-            ':fn'    => $firstName,
-            ':ln'    => $lastName,
-            ':email' => $email,
-            ':ph'    => '*LOCKED*',
-            ':rm'    => $roleMask,
-            ':ca'    => $now,
-            ':ua'    => $now,
-        ]);
-        $userId = (int) $pdo->lastInsertId();
+        [$userId, $inviteLink] = app(Database::class)->transaction(function (\PDO $pdo) use ($firstName, $lastName, $email, $roleIds, $permissionIds): array {
+            $now = date('Y-m-d H:i:s');
+            $username = substr(strstr($email, '@', true) ?: 'user', 0, 33) . '_' . bin2hex(random_bytes(8));
+            $ins = $pdo->prepare(
+                'INSERT INTO users (username, first_name, last_name, email, password_hash, is_active, created_at, updated_at)
+                 VALUES (:username, :fn, :ln, :email, :ph, 0, :ca, :ua)'
+            );
+            $ins->execute([
+                ':username' => $username,
+                ':fn'    => $firstName,
+                ':ln'    => $lastName,
+                ':email' => $email,
+                ':ph'    => '*LOCKED*',
+                ':ca'    => $now,
+                ':ua'    => $now,
+            ]);
+            $userId = (int) $pdo->lastInsertId();
 
-        $inviteLink = $this->generateInviteToken($pdo, $userId);
+            if ($roleIds !== []) {
+                $this->roles->setForUser($userId, $roleIds);
+            }
+            $this->permissions->setDirectForUser($userId, $permissionIds);
+
+            $inviteLink = $this->generateInviteToken($pdo, $userId);
+            return [$userId, $inviteLink];
+        });
 
         $row = $pdo->prepare(
-            'SELECT id, first_name, last_name, email, role_mask, is_active, created_at FROM users WHERE id = :id'
+            'SELECT id, first_name, last_name, email, is_active, created_at FROM users WHERE id = :id'
         );
         $row->execute([':id' => $userId]);
         $userData = $row->fetch(\PDO::FETCH_ASSOC);
@@ -160,7 +190,7 @@ final class UserAdminController extends BaseApiController
 
     public function update(Request $request): Response
     {
-        if (!$this->canManageUsers($request)) {
+        if (!$this->hasPermission($request, 'user.manage')) {
             return $this->fail('Forbidden', 403, ['permission' => ['insufficient_role']]);
         }
 
@@ -191,23 +221,38 @@ final class UserAdminController extends BaseApiController
             $bindings[':ln'] = $lastName;
         }
 
-        // Prevent self-modification of role_mask
+        // Prevent self-modification of roles
         $sessionKey = (string) config('admin.session_key', 'admin_user');
         $selfId     = (int) ((($request->session())[$sessionKey] ?? [])['id'] ?? 0);
 
-        if ($request->input('role_mask') !== null) {
+        $newRoleIds = null;
+        $newPermissionIds = null;
+        foreach (['role_ids', 'permission_ids'] as $field) {
+            if ($request->input($field) !== null && !$this->validAssignmentInput($request->input($field))) {
+                return $this->fail('Validation failed', 422, [$field => ['invalid']]);
+            }
+        }
+        if ($request->input('role_ids') !== null) {
             if ($id === $selfId) {
-                return $this->fail('Forbidden', 403, ['role_mask' => ['cannot_edit_own_permissions']]);
+                return $this->fail('Forbidden', 403, ['role_ids' => ['cannot_edit_own_permissions']]);
             }
-            $newRoleMask = (int) $request->input('role_mask', 0);
-            if ($newRoleMask < 0) {
-                return $this->fail('Validation failed', 422, ['role_mask' => ['invalid']]);
+            $newRoleIds = array_values(array_unique(array_map('intval', (array) $request->input('role_ids', []))));
+            $oldRoleIds = array_column($this->roles->findForUser($id), 'id');
+            $changedRoleIds = array_merge(array_diff($newRoleIds, $oldRoleIds), array_diff($oldRoleIds, $newRoleIds));
+            if (!$this->canAssignRoles($request, $changedRoleIds)) {
+                return $this->fail('Validation failed', 422, ['role_ids' => ['forbidden_roles']]);
             }
-            if (!$this->canAssignRoleMask($request, $newRoleMask)) {
-                return $this->fail('Validation failed', 422, ['role_mask' => ['forbidden_bits']]);
+        }
+        if ($request->input('permission_ids') !== null) {
+            if ($id === $selfId) {
+                return $this->fail('Forbidden', 403, ['permission_ids' => ['cannot_edit_own_permissions']]);
             }
-            $fields[]       = 'role_mask = :rm';
-            $bindings[':rm'] = $newRoleMask;
+            $newPermissionIds = array_values(array_unique(array_map('intval', (array) $request->input('permission_ids', []))));
+            $oldPermissionIds = array_column($this->permissions->findDirectForUser($id), 'id');
+            $changedPermissionIds = array_merge(array_diff($newPermissionIds, $oldPermissionIds), array_diff($oldPermissionIds, $newPermissionIds));
+            if (!$this->canAssignPermissions($request, $changedPermissionIds)) {
+                return $this->fail('Validation failed', 422, ['permission_ids' => ['forbidden_permissions']]);
+            }
         }
 
         // Prevent self-deactivation
@@ -222,19 +267,27 @@ final class UserAdminController extends BaseApiController
             }
         }
 
-        if ($fields === []) {
+        if ($fields === [] && $newRoleIds === null && $newPermissionIds === null) {
             return $this->fail('No fields to update', 422);
         }
 
-        $fields[]       = 'updated_at = :ua';
-        $bindings[':ua'] = date('Y-m-d H:i:s');
-        $bindings[':id'] = $id;
-
-        $pdo->prepare('UPDATE users SET ' . implode(', ', $fields) . ' WHERE id = :id')
-            ->execute($bindings);
+        app(Database::class)->transaction(function (\PDO $pdo) use ($id, $newRoleIds, $newPermissionIds, $fields, $bindings): void {
+            if ($newRoleIds !== null) {
+                $this->roles->setForUser($id, $newRoleIds);
+            }
+            if ($newPermissionIds !== null) {
+                $this->permissions->setDirectForUser($id, $newPermissionIds);
+            }
+            if ($fields !== []) {
+                $fields[] = 'updated_at = :ua';
+                $bindings[':ua'] = date('Y-m-d H:i:s');
+                $bindings[':id'] = $id;
+                $pdo->prepare('UPDATE users SET ' . implode(', ', $fields) . ' WHERE id = :id')->execute($bindings);
+            }
+        });
 
         $row = $pdo->prepare(
-            'SELECT id, first_name, last_name, email, role_mask, is_active, last_login_at, created_at FROM users WHERE id = :id'
+            'SELECT id, first_name, last_name, email, is_active, last_login_at, created_at FROM users WHERE id = :id'
         );
         $row->execute([':id' => $id]);
         $userData = $row->fetch(\PDO::FETCH_ASSOC);
@@ -246,7 +299,7 @@ final class UserAdminController extends BaseApiController
 
     public function destroy(Request $request): Response
     {
-        if (!$this->canManageUsers($request)) {
+        if (!$this->hasPermission($request, 'user.manage')) {
             return $this->fail('Forbidden', 403, ['permission' => ['insufficient_role']]);
         }
 
@@ -279,7 +332,7 @@ final class UserAdminController extends BaseApiController
 
     public function invite(Request $request): Response
     {
-        if (!$this->canManageUsers($request)) {
+        if (!$this->hasPermission($request, 'user.manage')) {
             return $this->fail('Forbidden', 403, ['permission' => ['insufficient_role']]);
         }
 
@@ -323,53 +376,69 @@ final class UserAdminController extends BaseApiController
     /** @param array<string, mixed> $row */
     private function formatUser(array $row): array
     {
+        $userId = (int) ($row['id'] ?? 0);
+
         return [
-            'id'            => (int) ($row['id'] ?? 0),
+            'id'            => $userId,
             'first_name'    => (string) ($row['first_name'] ?? ''),
             'last_name'     => (string) ($row['last_name'] ?? ''),
             'email'         => (string) ($row['email'] ?? ''),
-            'role_mask'     => (int) ($row['role_mask'] ?? 0),
+            'roles'         => $userId > 0 ? $this->roles->findForUser($userId) : [],
+            'direct_permissions' => $userId > 0 ? $this->permissions->findDirectForUser($userId) : [],
             'is_active'     => (bool) ($row['is_active'] ?? false),
             'last_login_at' => $row['last_login_at'] ?? null,
             'created_at'    => (string) ($row['created_at'] ?? ''),
         ];
     }
 
-    private function canManageUsers(Request $request): bool
+    /**
+     * A user may only assign roles whose permissions they already possess
+     * themselves, unless they hold admin_setting.manage (superuser override).
+     *
+     * @param array<int, int> $roleIds
+     */
+    private function canAssignRoles(Request $request, array $roleIds): bool
     {
-        $sessionKey = (string) config('admin.session_key', 'admin_user');
-        $adminUser  = $request->session()[$sessionKey] ?? [];
-        $roleMask   = (int) ($adminUser['role_mask'] ?? 0);
-        $bit        = PermissionBits::resolve('manage_users', self::MANAGE_USERS_BIT);
+        $actorPermissions = $this->grantedPermissions($request);
 
-        return ($roleMask & $bit) !== 0;
+        foreach ($roleIds as $roleId) {
+            if ($this->roles->findById((int) $roleId) === null) {
+                return false;
+            }
+            foreach ($this->roles->findPermissions((int) $roleId) as $permission) {
+                if (!$this->hasPermission($request, 'admin_setting.manage') && !Authorization::check($actorPermissions, (string) $permission['slug'])) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
-    private function canAssignRoleMask(Request $request, int $targetRoleMask): bool
+    private function canAssignPermissions(Request $request, array $permissionIds): bool
     {
-        if ($targetRoleMask < 0) {
+        foreach ($permissionIds as $permissionId) {
+            $permission = $this->permissions->findById((int) $permissionId);
+            if ($permission === null || (!$this->hasPermission($request, 'admin_setting.manage') &&
+                !Authorization::check($this->grantedPermissions($request), (string) $permission['slug']))) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private function validAssignmentInput(mixed $value): bool
+    {
+        if (!is_array($value)) {
             return false;
         }
-
-        $actorRoleMask = $this->actorRoleMask($request);
-        if ($this->canManageAdminSettings($actorRoleMask)) {
-            return true;
+        foreach ($value as $id) {
+            if (filter_var($id, FILTER_VALIDATE_INT) === false || (int) $id <= 0) {
+                return false;
+            }
         }
 
-        return ($targetRoleMask & ~$actorRoleMask) === 0;
-    }
-
-    private function canManageAdminSettings(int $roleMask): bool
-    {
-        $bit = PermissionBits::resolve('manage_admin_settings', self::MANAGE_ADMIN_SETTINGS_BIT);
-        return ($roleMask & $bit) !== 0;
-    }
-
-    private function actorRoleMask(Request $request): int
-    {
-        $sessionKey = (string) config('admin.session_key', 'admin_user');
-        $adminUser  = $request->session()[$sessionKey] ?? [];
-
-        return (int) ($adminUser['role_mask'] ?? 0);
+        return true;
     }
 }

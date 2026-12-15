@@ -7,18 +7,15 @@ namespace App\Controllers\Operations;
 use App\Core\Http\Request;
 use App\Core\Http\Response;
 use App\Core\Security\CsrfTokenManager;
+use App\Core\Support\Authorization;
 
 final class EmailTemplatesPageController
 {
-    /** manage_settings (1024) | manage_admin_settings (2048) */
-    private const ACCESS_BITS = 3072;
-
     public function index(Request $request): Response
     {
         $adminUser = $this->adminUser($request);
-        $roleMask = (int) ($adminUser['role_mask'] ?? 0);
 
-        if (($roleMask & self::ACCESS_BITS) === 0) {
+        if (!$this->hasPermission($adminUser, 'setting.view')) {
             return $this->renderError(
                 403,
                 'Zugriff verweigert',
@@ -176,9 +173,8 @@ final class EmailTemplatesPageController
     public function preview(Request $request): Response
     {
         $adminUser = $this->adminUser($request);
-        $roleMask = (int) ($adminUser['role_mask'] ?? 0);
 
-        if (($roleMask & self::ACCESS_BITS) === 0) {
+        if (!$this->hasPermission($adminUser, 'setting.view')) {
             return $this->jsonResponse([
                 'success' => false,
                 'message' => 'Keine Berechtigung für die Vorschau.',
@@ -246,9 +242,8 @@ final class EmailTemplatesPageController
     private function guardWrite(Request $request): ?Response
     {
         $adminUser = $this->adminUser($request);
-        $roleMask = (int) ($adminUser['role_mask'] ?? 0);
 
-        if (($roleMask & self::ACCESS_BITS) === 0) {
+        if (!$this->hasPermission($adminUser, 'setting.manage')) {
             return $this->renderError(
                 403,
                 'Zugriff verweigert',
@@ -1348,6 +1343,12 @@ final class EmailTemplatesPageController
         $sessionKey = (string) config('admin.session_key', 'admin_user');
 
         return is_array($session[$sessionKey] ?? null) ? $session[$sessionKey] : [];
+    }
+
+    private function hasPermission(array $adminUser, string $permission): bool
+    {
+        $granted = is_array($adminUser['permissions'] ?? null) ? $adminUser['permissions'] : [];
+        return Authorization::check($granted, $permission);
     }
 
     private function renderError(int $code, string $title, string $message): Response

@@ -15,7 +15,7 @@ declare(strict_types=1);
  *
  * Variables expected in scope:
  *   $pageTitle    (string)         – <title> content
- *   $adminUser    (array)          – session user: id, first_name, last_name, email, role_mask
+ *   $adminUser    (array)          – session user with permission slugs
  *   $csrfToken    (string)         – CSRF token (for logout form in topbar)
  *   $logoutAction (string)         – POST action for logout form
  *   $content      (string)         – pre-rendered inner HTML

@@ -14,14 +14,11 @@ use App\Services\ContractPdfService;
 use App\Services\EmailAutomationService;
 use App\Services\EmailLogPrivacyService;
 use App\Services\InvoicePdfService;
-use App\Core\Support\PermissionBits;
 use DateTimeImmutable;
 use finfo;
 
 final class ClientAdminController extends BaseApiController
 {
-    private const VIEW_CLIENTS_BIT = 32768;
-    private const MANAGE_CLIENTS_BIT = 65536;
     private ?bool $invoicePdfColumnAvailable = null;
     private ?bool $clientTimezoneColumnAvailable = null;
     private ?bool $emailLogClientRefHashColumnAvailable = null;
@@ -1945,25 +1942,12 @@ final class ClientAdminController extends BaseApiController
 
     private function canViewClients(Request $request): bool
     {
-        $viewBit = PermissionBits::resolve('view_clients', self::VIEW_CLIENTS_BIT);
-        $manageBit = PermissionBits::resolve('manage_clients', self::MANAGE_CLIENTS_BIT);
-        $roleMask = $this->actorRoleMask($request);
-
-        return (($roleMask & $viewBit) !== 0) || (($roleMask & $manageBit) !== 0);
+        return $this->hasPermission($request, 'client.view');
     }
 
     private function canManageClients(Request $request): bool
     {
-        $bit = PermissionBits::resolve('manage_clients', self::MANAGE_CLIENTS_BIT);
-        return ($this->actorRoleMask($request) & $bit) !== 0;
-    }
-
-    private function actorRoleMask(Request $request): int
-    {
-        $sessionKey = (string) config('admin.session_key', 'admin_user');
-        $adminUser = $request->session()[$sessionKey] ?? [];
-
-        return (int) ($adminUser['role_mask'] ?? 0);
+        return $this->hasPermission($request, 'client.manage');
     }
 
     private function normalizeDate(string $value): ?string

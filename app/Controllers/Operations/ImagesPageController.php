@@ -7,7 +7,7 @@ namespace App\Controllers\Operations;
 use App\Core\Http\Request;
 use App\Core\Http\Response;
 use App\Core\Security\CsrfTokenManager;
-use App\Core\Support\PermissionBits;
+use App\Core\Support\Authorization;
 
 final class ImagesPageController
 {
@@ -19,9 +19,8 @@ final class ImagesPageController
         $sessionKey = (string) config('admin.session_key', 'admin_user');
         $adminUser = is_array($session[$sessionKey] ?? null) ? $session[$sessionKey] : [];
 
-        $roleMask = (int) ($adminUser['role_mask'] ?? 0);
-        $manageBit = PermissionBits::resolve('manage_media', 4096);
-        $canManage = (($roleMask & $manageBit) !== 0);
+        $granted = is_array($adminUser['permissions'] ?? null) ? $adminUser['permissions'] : [];
+        $canManage = Authorization::check($granted, 'media.manage');
 
         if (!$canManage) {
             return Response::json([
@@ -100,29 +99,30 @@ final class ImagesPageController
      */
     private function buildGallerySlotsFromAssignments(): array
     {
-        try {
-            $rows = db('page_media_assignments')
-                ->select(['page_key', 'section_key', 'slot_key'])
-                ->orderBy('page_key', 'ASC')
-                ->orderBy('section_key', 'ASC')
-                ->orderBy('slot_key', 'ASC')
-                ->get();
-        } catch (\Throwable) {
-            return [];
+        $rows = [];
+        $catalogue = require base_path('public/ui/_config/media-slots.php');
+
+        foreach ($catalogue as $page) {
+            foreach ($page['sections'] as $section) {
+                foreach ($section['slots'] as $slot) {
+                    $rows[] = [
+                        'page_key' => $page['page_key'],
+                        'page_label' => $page['label'] ?? '',
+                        'section_key' => $section['section_key'],
+                        'section_label' => $section['label'] ?? '',
+                        'slot_key' => $slot,
+                    ];
+                }
+            }
         }
 
-        if (!is_array($rows) || $rows === []) {
-            return [];
-        }
+        $this->appendStructuredSlotRows($rows, 'services', 'service', 'name', 'slug');
+        $this->appendStructuredSlotRows($rows, 'referenced_projects', 'project', 'title', 'project_slug');
 
         /** @var array<string, array{page_key:string,label:string,sections:array<string, array{section_key:string,label:string,slots:array<int, string>}>}> $pages */
         $pages = [];
 
         foreach ($rows as $row) {
-            if (!is_array($row)) {
-                continue;
-            }
-
             $pageKey = trim((string) ($row['page_key'] ?? ''));
             $sectionKey = trim((string) ($row['section_key'] ?? 'default'));
             $slotKey = trim((string) ($row['slot_key'] ?? ''));
@@ -134,7 +134,7 @@ final class ImagesPageController
             if (!isset($pages[$pageKey])) {
                 $pages[$pageKey] = [
                     'page_key' => $pageKey,
-                    'label' => $this->galleryPageLabel($pageKey),
+                    'label' => trim((string) ($row['page_label'] ?? '')) ?: $this->galleryPageLabel($pageKey),
                     'sections' => [],
                 ];
             }
@@ -142,7 +142,7 @@ final class ImagesPageController
             if (!isset($pages[$pageKey]['sections'][$sectionKey])) {
                 $pages[$pageKey]['sections'][$sectionKey] = [
                     'section_key' => $sectionKey,
-                    'label' => $this->gallerySectionLabel($sectionKey),
+                    'label' => trim((string) ($row['section_label'] ?? '')) ?: $this->gallerySectionLabel($sectionKey),
                     'slots' => [],
                 ];
             }
@@ -167,10 +167,65 @@ final class ImagesPageController
         return $result;
     }
 
+    /** @param array<int, array<string, string>> $rows */
+    private function appendStructuredSlotRows(array &$rows, string $table, string $pageKey, string $labelColumn, string $slugColumn): void
+    {
+        try {
+            $records = db($table)
+                ->where('is_active', 1)
+                ->select(['*'])
+                ->orderBy($labelColumn, 'ASC')
+                ->get();
+        } catch (\Throwable $error) {
+            error_log('Media slot catalogue for ' . $table . ': ' . $error->getMessage());
+            return;
+        }
+
+        if (!is_array($records)) {
+            return;
+        }
+
+        foreach ($records as $record) {
+            if (!is_array($record)) {
+                continue;
+            }
+
+            $sectionKey = trim((string) ($record[$slugColumn] ?? ''));
+            if ($sectionKey === '') {
+                continue;
+            }
+
+            $structure = $record['structure'] ?? [];
+            if (is_string($structure)) {
+                $structure = json_decode($structure, true);
+            }
+
+            if (!is_array($structure) || $structure === []) {
+                if ($pageKey !== 'project') {
+                    continue;
+                }
+
+                $structure = project_page_default_payload($record)['structure'];
+            }
+
+            foreach (structured_page_image_slots($structure) as $slotKey) {
+                $rows[] = [
+                    'page_key' => $pageKey,
+                    'page_label' => $this->galleryPageLabel($pageKey),
+                    'section_key' => $sectionKey,
+                    'section_label' => trim((string) ($record[$labelColumn] ?? '')) ?: $this->gallerySectionLabel($sectionKey),
+                    'slot_key' => $slotKey,
+                ];
+            }
+        }
+    }
+
     private function galleryPageLabel(string $pageKey): string
     {
         $labels = [
             'home' => 'Startseite',
+            'gallery' => 'Galerie',
+            'private-events' => 'Feste & Feiern',
             'ueber-mich' => 'Über mich',
             'meine-geschichte' => 'Meine Geschichte',
             'booking' => 'Termin buchen',
@@ -191,8 +246,11 @@ final class ImagesPageController
     {
         $labels = [
             'hero' => 'Hero',
-            'about' => 'Über mich Abschnitt',
+            'about' => 'Restaurant',
+            'content' => 'Galeriebilder',
             'intro' => 'Intro',
+            'planning' => 'Planung Ihrer Feier',
+            'celebrations' => 'Einblicke in Feste & Feiern',
         ];
 
         if (isset($labels[$sectionKey])) {

@@ -233,7 +233,7 @@ final class FormTemplateService
             $fieldKey = trim((string) ($item['field_key'] ?? ''));
             $type = trim((string) ($item['type'] ?? ''));
 
-            if ($fieldKey !== '' && $type !== '' && $type !== 'section' && $type !== 'letterhead') {
+            if ($fieldKey !== '' && $type !== '' && !in_array($type, ['section', 'letterhead'], true)) {
                 return true;
             }
 
@@ -256,7 +256,9 @@ final class FormTemplateService
             }
 
             if ((string) ($item['type'] ?? '') === 'letterhead') {
-                $schema[$index]['context_line'] = self::AUTO_CONTEXT_LINE_TEMPLATE;
+                if (!array_key_exists('context_line', $item)) {
+                    $schema[$index]['context_line'] = self::AUTO_CONTEXT_LINE_TEMPLATE;
+                }
             }
         }
 

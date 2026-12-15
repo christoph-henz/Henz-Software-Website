@@ -7,7 +7,6 @@ namespace App\Controllers\Api\V1\Admin;
 use App\Core\Http\Response;
 use App\Core\Http\Request;
 use App\Controllers\Api\BaseApiController;
-use App\Core\Support\PermissionBits;
 
 class GalleryController extends BaseApiController
 {
@@ -26,8 +25,8 @@ class GalleryController extends BaseApiController
             ], 403);
         }
 
-        $page = (int) ($request->query('page') ?? 1);
-        $perPage = (int) ($request->query('per_page') ?? 20);
+        $page = max(1, (int) ($request->query('page') ?? 1));
+        $perPage = max(1, min(100, (int) ($request->query('per_page') ?? 20)));
         $isActive = $request->query('is_active');
 
         $query = db('media_galleries');
@@ -44,6 +43,7 @@ class GalleryController extends BaseApiController
             ->offset($offset)
             ->limit($perPage)
             ->orderBy('created_at', 'DESC')
+            ->orderBy('id', 'DESC')
             ->get();
 
         return Response::json([
@@ -72,17 +72,21 @@ class GalleryController extends BaseApiController
             ], 403);
         }
 
-        $slug = (string) ($request->input('slug') ?? '');
-        $title = (string) ($request->input('title') ?? '');
+        $slug = trim((string) ($request->input('slug') ?? ''));
+        $title = trim((string) ($request->input('title') ?? ''));
         $description = (string) ($request->input('description') ?? '');
+        $slideshow = $this->slideshowOptions($request);
+        if ($slideshow === null) {
+            return $this->fail('Bitte gültige Slideshow-Optionen wählen: Modus, Übergangsart und 2 bis 60 Sekunden Intervall.', 422);
+        }
 
         // Validate required fields
         $errors = [];
-        if (empty($slug)) {
-            $errors['slug'] = 'Slug is required';
+        if (!preg_match('/^[a-z0-9]+(?:-[a-z0-9]+)*$/D', $slug) || strlen($slug) > 100) {
+            $errors['slug'] = 'Bitte einen eindeutigen Slug mit Kleinbuchstaben, Zahlen und Bindestrichen eingeben (max. 100 Zeichen).';
         }
-        if (empty($title)) {
-            $errors['title'] = 'Title is required';
+        if ($title === '' || mb_strlen($title) > 255) {
+            $errors['title'] = 'Bitte einen Titel mit maximal 255 Zeichen eingeben.';
         }
 
         if (!empty($errors)) {
@@ -111,7 +115,8 @@ class GalleryController extends BaseApiController
             'slug' => $slug,
             'title' => $title,
             'description' => $description,
-            'is_active' => 1,
+            ...$slideshow,
+            'is_active' => (int) filter_var($request->input('is_active', true), FILTER_VALIDATE_BOOLEAN),
         ]);
 
         $gallery = db('media_galleries')
@@ -158,8 +163,9 @@ class GalleryController extends BaseApiController
         $items = db('media_gallery_items')
             ->where('gallery_id', $id)
             ->join('media_assets', 'media_gallery_items.asset_id', '=', 'media_assets.id')
-            ->select('media_gallery_items.*', 'media_assets.filename', 'media_assets.mime_type', 'media_assets.width', 'media_assets.height', 'media_assets.alt_text')
+            ->select(['media_gallery_items.*', 'media_assets.filename', 'media_assets.mime_type', 'media_assets.width', 'media_assets.height', 'media_assets.alt_text', 'media_assets.is_active'])
             ->orderBy('media_gallery_items.sort_order', 'ASC')
+            ->orderBy('media_gallery_items.id', 'ASC')
             ->get();
 
         return Response::json([
@@ -197,13 +203,24 @@ class GalleryController extends BaseApiController
         }
 
         $updates = [];
-        if ($request->has('title')) {
-            $updates['title'] = (string) $request->input('title');
+        if (array_key_exists('slideshow_mode', $request->all()) || array_key_exists('slideshow_interval_seconds', $request->all()) || array_key_exists('slideshow_transition', $request->all())) {
+            $slideshow = $this->slideshowOptions($request, $gallery);
+            if ($slideshow === null) {
+                return $this->fail('Bitte gültige Slideshow-Optionen wählen: Modus, Übergangsart und 2 bis 60 Sekunden Intervall.', 422);
+            }
+            $updates = $slideshow;
         }
-        if ($request->has('description')) {
+        if (array_key_exists('title', $request->all())) {
+            $title = trim((string) $request->input('title'));
+            if ($title === '' || mb_strlen($title) > 255) {
+                return $this->fail('Bitte einen Titel mit maximal 255 Zeichen eingeben.', 422);
+            }
+            $updates['title'] = $title;
+        }
+        if (array_key_exists('description', $request->all())) {
             $updates['description'] = (string) $request->input('description');
         }
-        if ($request->has('is_active')) {
+        if (array_key_exists('is_active', $request->all())) {
             $updates['is_active'] = (int) filter_var($request->input('is_active'), FILTER_VALIDATE_BOOLEAN);
         }
 
@@ -253,6 +270,7 @@ class GalleryController extends BaseApiController
         }
 
         // Delete gallery items (cascade)
+        db('page_media_assignments')->where('gallery_id', $id)->delete();
         db('media_gallery_items')
             ->where('gallery_id', $id)
             ->delete();
@@ -323,14 +341,19 @@ class GalleryController extends BaseApiController
         }
 
         // Get max sort order
-        $maxSort = db('media_gallery_items')
+        $lastItem = db('media_gallery_items')
             ->where('gallery_id', $galleryId)
-            ->max('sort_order');
+            ->select(['sort_order'])
+            ->orderBy('sort_order', 'DESC')
+            ->first();
+        if ((int) ($lastItem['sort_order'] ?? 0) >= 2147483647) {
+            return $this->fail('Bitte zuerst die vorhandenen Bildpositionen verkleinern.', 422);
+        }
 
         db('media_gallery_items')->insert([
             'gallery_id' => $galleryId,
             'asset_id' => $assetId,
-            'sort_order' => ($maxSort ?? 0) + 1,
+            'sort_order' => (int) ($lastItem['sort_order'] ?? 0) + 1,
         ]);
 
         $item = db('media_gallery_items')
@@ -362,7 +385,10 @@ class GalleryController extends BaseApiController
 
         $galleryId = (int) $request->attribute('id', 0);
         $itemId = (int) $request->attribute('item_id', 0);
-        $sortOrder = (int) ($request->input('sort_order') ?? 0);
+        $sortOrder = filter_var($request->input('sort_order'), FILTER_VALIDATE_INT);
+        if ($sortOrder === false || $sortOrder < 0 || $sortOrder > 2147483647) {
+            return $this->fail('Bitte eine ganze Position zwischen 0 und 2147483647 eingeben.', 422);
+        }
 
         $item = db('media_gallery_items')
             ->where('id', $itemId)
@@ -431,22 +457,18 @@ class GalleryController extends BaseApiController
 
     private function canManageMedia(Request $request): bool
     {
-        $roleMask = $this->getUserRoleMask($request);
-        $manageMask = PermissionBits::resolve('manage_media', 4096);
-
-        return ($roleMask & $manageMask) !== 0;
+        return $this->hasPermission($request, 'media.manage');
     }
 
-    private function getUserRoleMask(Request $request): int
+    /** @return array{slideshow_mode:string,slideshow_interval_seconds:int,slideshow_transition:string}|null */
+    private function slideshowOptions(Request $request, array $gallery = []): ?array
     {
-        $session = $request->session();
-        $sessionKey = (string) config('admin.session_key', 'admin_user');
-        $adminUser = $session[$sessionKey] ?? null;
-
-        if (!is_array($adminUser)) {
-            return 0;
+        $mode = $request->input('slideshow_mode', $gallery['slideshow_mode'] ?? 'both');
+        $interval = filter_var($request->input('slideshow_interval_seconds', $gallery['slideshow_interval_seconds'] ?? 5), FILTER_VALIDATE_INT);
+        $transition = $request->input('slideshow_transition', $gallery['slideshow_transition'] ?? 'none');
+        if (!in_array($mode, ['auto', 'manual', 'both'], true) || $interval === false || $interval < 2 || $interval > 60 || !in_array($transition, ['none', 'fade', 'slide'], true)) {
+            return null;
         }
-
-        return (int) ($adminUser['role_mask'] ?? 0);
+        return ['slideshow_mode' => $mode, 'slideshow_interval_seconds' => $interval, 'slideshow_transition' => $transition];
     }
 }

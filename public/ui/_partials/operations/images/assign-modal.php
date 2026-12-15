@@ -20,9 +20,10 @@ declare(strict_types=1);
         </label>
 
         <input type="hidden" name="asset_id" id="adminImagesAssignAssetId" />
+        <input type="hidden" name="gallery_id" id="adminImagesAssignGalleryId" />
 
         <p id="adminImagesAssignHint" class="rounded-xl border border-dashed border-border bg-input-background/70 px-4 py-3 text-sm text-muted-foreground" aria-live="polite">
-            Wählen Sie eine Zielseite, einen Bereich und einen Slot.
+            Wählen Sie eine Zielseite, einen Bereich und einen Slot. Eine bestehende Zuweisung wird ersetzt. Galerien werden als Slideshow mit ihren gespeicherten Optionen angezeigt.
         </p>
     </form>
 </template>

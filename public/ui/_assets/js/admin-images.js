@@ -26,14 +26,22 @@
         selectedId: null,
         isLoading: false
     };
+    var galleries = [];
+    var selectedGallery = null;
+    var galleryVersion = 0;
+    var galleryBusy = false;
+    var assignmentBusy = false;
 
     attachHandlers();
     loadAssets();
+    setupGalleries();
 
     function attachHandlers() {
         if (refreshBtn) {
             refreshBtn.addEventListener('click', function () {
                 loadAssets();
+                loadGalleries();
+                if (selectedGallery) loadGallery(selectedGallery.id);
             });
         }
 
@@ -319,20 +327,19 @@
         state.isLoading = true;
         renderGrid();
 
-        fetchJson(apiPath('assets_list'), {
-            method: 'GET'
-        }).then(function (result) {
+        var collected = [];
+        function next(page) {
+            return fetchJson(apiPath('assets_list') + '?per_page=100&page=' + page, { method: 'GET' }).then(function (result) {
+                if (!result.ok) throw new Error(buildApiErrorMessage(result, 'Bilder konnten nicht geladen werden.'));
+                if (!Array.isArray(result.json.data)) throw new Error('Ungültige Bild-Antwort.');
+                collected = collected.concat(result.json.data);
+                if (result.json.meta && page < Number(result.json.meta.total_pages)) return next(page + 1);
+                return collected;
+            });
+        }
+        next(1).then(function (assets) {
             state.isLoading = false;
-            if (!result.ok) {
-                state.assets = [];
-                renderGrid();
-                renderDetail(null);
-                var message = buildApiErrorMessage(result, 'Assets konnten nicht geladen werden.');
-                window.adminShowNotification && window.adminShowNotification('error', message);
-                return;
-            }
-
-            state.assets = normalizeCollection(result.json && result.json.data);
+            state.assets = assets;
 
             if (state.selectedId === null && state.assets.length > 0) {
                 state.selectedId = parseInt(String(state.assets[0].id || 0), 10) || null;
@@ -340,20 +347,15 @@
 
             renderGrid();
             renderDetail(getSelectedAsset());
-        }).catch(function () {
+            renderGalleryDetail();
+            if (selectedGallery) loadGallery(selectedGallery.id);
+        }).catch(function (error) {
             state.isLoading = false;
             state.assets = [];
             renderGrid();
             renderDetail(null);
-            window.adminShowNotification && window.adminShowNotification('error', 'Assets konnten nicht geladen werden.');
+            window.adminShowNotification && window.adminShowNotification('error', error.message || 'Assets konnten nicht geladen werden.');
         });
-    }
-
-    function normalizeCollection(data) {
-        if (!Array.isArray(data)) {
-            return [];
-        }
-        return data;
     }
 
     function renderGrid() {
@@ -512,13 +514,14 @@
         });
     }
 
-    function openAssignModal(assetId) {
+    function openAssignModal(assetId, galleryId) {
         if (!assignTemplate || !window.adminOpenModal) {
             return;
         }
 
-        window.adminOpenModal('Asset einer Seite zuweisen', assignTemplate.innerHTML, {
+        window.adminOpenModal(galleryId ? 'Galerie einer Seite zuweisen' : 'Bild einer Seite zuweisen', assignTemplate.innerHTML, {
             type: 'form',
+            beforeClose: function () { return !assignmentBusy; },
             buttons: [
                 {
                     label: 'Abbrechen',
@@ -539,8 +542,13 @@
 
         var hiddenAssetId = document.getElementById('adminImagesAssignAssetId');
         if (hiddenAssetId) {
-            hiddenAssetId.value = String(assetId);
+            hiddenAssetId.value = String(assetId || '');
         }
+        document.getElementById('adminImagesAssignGalleryId').value = String(galleryId || '');
+        document.getElementById('adminImagesAssignForm').addEventListener('submit', function (event) {
+            event.preventDefault();
+            submitAssignForm();
+        });
 
         setupAssignSelectors();
     }
@@ -590,7 +598,7 @@
 
     function submitAssignForm() {
         var form = document.getElementById('adminImagesAssignForm');
-        if (!form) {
+        if (!form || assignmentBusy) {
             return;
         }
 
@@ -598,12 +606,14 @@
         var sectionKey = String(readInputValue('adminImagesAssignSection') || 'default');
         var slotKey = String(readInputValue('adminImagesAssignSlot') || 'main');
         var assetId = parseInt(String(readInputValue('adminImagesAssignAssetId') || '0'), 10) || 0;
+        var galleryId = parseInt(String(readInputValue('adminImagesAssignGalleryId') || '0'), 10) || 0;
 
-        if (pageKey === '' || slotKey === '' || assetId <= 0) {
+        if (pageKey === '' || slotKey === '' || (assetId <= 0 && galleryId <= 0)) {
             setAssignHint('Bitte Seite, Bereich und Slot wählen.');
             return;
         }
 
+        assignmentBusy = true;
         fetchJson(apiPath('page_assignments_store', null, pageKey), {
             method: 'POST',
             headers: {
@@ -612,22 +622,26 @@
             body: JSON.stringify({
                 section_key: sectionKey,
                 slot_key: slotKey,
-                asset_id: assetId
+                asset_id: assetId || null,
+                gallery_id: galleryId || null
             })
         }).then(function (result) {
-            if (!result.ok) {
+            if (!result.ok || !result.json.data) {
                 var message = buildApiErrorMessage(result, 'Zuweisung fehlgeschlagen.');
                 setAssignHint(message);
                 window.adminShowNotification && window.adminShowNotification('error', message);
                 return;
             }
 
-            window.adminShowNotification && window.adminShowNotification('success', 'Asset wurde zugewiesen.');
+            window.adminShowNotification && window.adminShowNotification('success', 'Slot-Zuweisung wurde gespeichert.');
+            assignmentBusy = false;
             window.adminCloseModal && window.adminCloseModal();
         }).catch(function () {
             var message = 'Zuweisung fehlgeschlagen.';
             setAssignHint(message);
             window.adminShowNotification && window.adminShowNotification('error', message);
+        }).finally(function () {
+            assignmentBusy = false;
         });
     }
 
@@ -635,6 +649,200 @@
         var hint = document.getElementById('adminImagesAssignHint');
         if (hint) {
             hint.textContent = String(message || '');
+        }
+    }
+
+    function galleryRequest(url, method, payload) {
+        return fetchJson(url, {
+            method: method || 'GET',
+            headers: { 'Content-Type': 'application/json' },
+            body: payload === undefined ? undefined : JSON.stringify(payload)
+        }).then(function (result) {
+            if (!result.ok || result.json.error || result.json.success === false || Object.keys(result.json).length === 0) {
+                throw new Error(buildApiErrorMessage(result, 'Galerie-Anfrage fehlgeschlagen.'));
+            }
+            return result.json;
+        });
+    }
+
+    function galleryError(error) {
+        window.adminShowNotification && window.adminShowNotification('error', error.message || 'Galerie-Anfrage fehlgeschlagen.');
+    }
+
+    function setupGalleries() {
+        var list = document.getElementById('adminGalleriesList');
+        var detail = document.getElementById('adminGalleryDetail');
+        var create = document.getElementById('adminGalleryCreate');
+        if (!list || !detail || !create) return;
+        create.addEventListener('click', function () { openGalleryForm(null); });
+        list.addEventListener('click', function (event) {
+            var button = event.target.closest('[data-gallery-select]');
+            if (button && !galleryBusy) loadGallery(Number(button.dataset.gallerySelect));
+        });
+        detail.addEventListener('click', function (event) {
+            var button = event.target.closest('[data-gallery-action]');
+            if (!button || !selectedGallery || galleryBusy) return;
+            var action = button.dataset.galleryAction;
+            if (action === 'edit') return openGalleryForm(selectedGallery);
+            if (action === 'assign') return openAssignModal(null, selectedGallery.id);
+            if (action === 'delete' && !window.confirm('Galerie und ihre Slot-Zuweisungen wirklich löschen? Die Bilder bleiben erhalten.')) return;
+            var url = apiPath('gallery_detail', selectedGallery.id);
+            var method = 'DELETE';
+            var payload;
+            if (action === 'add') {
+                var assetId = Number(document.getElementById('adminGalleryAsset').value);
+                if (!assetId) return galleryError(new Error('Bitte ein Bild auswählen.'));
+                url = apiPath('gallery_items', selectedGallery.id);
+                method = 'POST';
+                payload = { asset_id: assetId };
+            } else if (action === 'remove' || action === 'sort') {
+                url = apiPath('gallery_items', selectedGallery.id) + '/' + button.dataset.itemId;
+                if (action === 'sort') {
+                    var input = detail.querySelector('[data-item-position="' + button.dataset.itemId + '"]');
+                    if (!input.checkValidity()) {
+                        input.reportValidity();
+                        return;
+                    }
+                    method = 'PATCH';
+                    payload = { sort_order: Number(input.value) };
+                }
+            } else if (action !== 'delete') {
+                return;
+            }
+            galleryBusy = true;
+            var id = selectedGallery.id;
+            detail.setAttribute('aria-busy', 'true');
+            galleryRequest(url, method, payload).then(function () {
+                window.adminShowNotification && window.adminShowNotification('success', 'Galerie wurde gespeichert.');
+                if (action === 'delete') {
+                    selectedGallery = null;
+                    galleryVersion += 1;
+                    renderGalleryDetail();
+                    return loadGalleries();
+                }
+                return loadGallery(id);
+            }).catch(galleryError).finally(function () {
+                galleryBusy = false;
+                detail.removeAttribute('aria-busy');
+            });
+        });
+        loadGalleries();
+    }
+
+    function loadGalleries() {
+        var list = document.getElementById('adminGalleriesList');
+        if (!list) return Promise.resolve();
+        list.textContent = 'Galerien werden geladen...';
+        var collected = [];
+        function next(page) {
+            return galleryRequest(apiPath('galleries_list') + '?per_page=100&page=' + page).then(function (json) {
+                if (!Array.isArray(json.data)) throw new Error('Ungültige Galerie-Antwort.');
+                collected = collected.concat(json.data);
+                if (json.meta && page < Number(json.meta.total_pages)) return next(page + 1);
+                galleries = collected;
+                list.innerHTML = galleries.map(function (gallery) {
+                    return '<button type="button" class="rounded-xl border border-border bg-input-background px-4 py-3 text-left" data-gallery-select="' + Number(gallery.id) + '">' +
+                        escapeHtml(gallery.title) + ' <span class="text-sm text-muted-foreground">(' + (Number(gallery.is_active) ? 'Aktiv' : 'Inaktiv') + ')</span></button>';
+                }).join(' ') || '<p class="text-muted-foreground">Noch keine Galerien vorhanden.</p>';
+            });
+        }
+        return next(1).catch(function (error) {
+            list.textContent = error.message;
+            galleryError(error);
+        });
+    }
+
+    function loadGallery(id) {
+        var version = ++galleryVersion;
+        return galleryRequest(apiPath('gallery_detail', id)).then(function (json) {
+            if (version !== galleryVersion) return;
+            if (!json.data || !Array.isArray(json.data.items)) throw new Error('Ungültige Galerie-Details.');
+            selectedGallery = json.data;
+            renderGalleryDetail();
+        }).catch(galleryError);
+    }
+
+    function galleryButton(action, label, itemId) {
+        return '<button type="button" class="rounded-xl border border-border bg-input-background px-3 py-2 text-sm" data-gallery-action="' +
+            action + '"' + (itemId ? ' data-item-id="' + Number(itemId) + '"' : '') + '>' + label + '</button>';
+    }
+
+    function renderGalleryDetail() {
+        var detail = document.getElementById('adminGalleryDetail');
+        if (!detail) return;
+        if (!selectedGallery) {
+            detail.innerHTML = '';
+            return;
+        }
+        var gallery = selectedGallery;
+        var available = state.assets.filter(function (asset) {
+            return !gallery.items.some(function (item) { return Number(item.asset_id) === Number(asset.id); });
+        });
+        detail.innerHTML = '<h3 class="text-lg font-semibold">' + escapeHtml(gallery.title) + '</h3>' +
+            '<p class="text-sm text-muted-foreground">' + escapeHtml(gallery.description) + '</p>' +
+            '<div class="flex flex-wrap gap-2">' + galleryButton('edit', 'Bearbeiten') + galleryButton('assign', 'Slot zuweisen') + galleryButton('delete', 'Galerie löschen') + '</div>' +
+            '<div class="flex flex-wrap gap-2"><label class="min-w-0 flex-1">Bild hinzufügen<select id="adminGalleryAsset" class="block w-full rounded-xl border border-border bg-input-background p-3">' +
+            '<option value="">Bild auswählen</option>' + available.map(function (asset) {
+                return '<option value="' + Number(asset.id) + '">' + escapeHtml(asset.original_filename || asset.filename) + '</option>';
+            }).join('') + '</select></label>' + galleryButton('add', 'Hinzufügen') + '</div>' +
+            '<p class="text-sm text-muted-foreground">Kleinere Positionen erscheinen zuerst. Inaktive Bilder werden auf der Website ausgeblendet.</p>' +
+            gallery.items.map(function (item) {
+                return '<article class="flex flex-wrap items-center gap-3 rounded-xl border border-border p-3">' +
+                    '<img src="' + escapeHtml(assetImageUrl(item)) + '" alt="' + escapeHtml(item.alt_text || '') + '" class="h-20 w-20 rounded-xl object-cover">' +
+                    '<span class="min-w-0 flex-1">' + escapeHtml(item.alt_text || item.filename) + (Number(item.is_active) ? '' : ' (Inaktiv)') + '</span>' +
+                    '<label>Position <input type="number" min="0" max="2147483647" step="1" required value="' + Number(item.sort_order) + '" data-item-position="' + Number(item.id) + '" class="w-20 rounded-xl border border-border bg-input-background p-2"></label>' +
+                    galleryButton('sort', 'Position speichern', item.id) + galleryButton('remove', 'Entfernen', item.id) + '</article>';
+            }).join('');
+    }
+
+    function openGalleryForm(gallery) {
+        var template = document.getElementById('adminGalleryFormTemplate');
+        var busy = false;
+        window.adminOpenModal(gallery ? 'Galerie bearbeiten' : 'Galerie erstellen', template.innerHTML, {
+            beforeClose: function () { return !busy; },
+            buttons: [
+                { label: 'Abbrechen', variant: 'secondary', onClick: function () { window.adminCloseModal(); } },
+                { label: 'Speichern', variant: 'primary', onClick: save }
+            ]
+        });
+        var form = document.getElementById('adminGalleryForm');
+        if (gallery) {
+            form.elements.title.value = gallery.title;
+            form.elements.description.value = gallery.description || '';
+            form.elements.is_active.checked = !!Number(gallery.is_active);
+            form.elements.slideshow_mode.value = gallery.slideshow_mode || 'both';
+            form.elements.slideshow_interval_seconds.value = String(gallery.slideshow_interval_seconds || 5);
+            form.elements.slideshow_transition.value = gallery.slideshow_transition || 'none';
+            form.elements.slug.required = false;
+            form.querySelector('[data-gallery-slug]').hidden = true;
+        }
+        form.addEventListener('submit', function (event) { event.preventDefault(); save(); });
+        function save() {
+            if (busy || !form.reportValidity()) return;
+            busy = true;
+            var payload = {
+                title: form.elements.title.value,
+                description: form.elements.description.value,
+                is_active: form.elements.is_active.checked,
+                slideshow_mode: form.elements.slideshow_mode.value,
+                slideshow_interval_seconds: Number(form.elements.slideshow_interval_seconds.value),
+                slideshow_transition: form.elements.slideshow_transition.value
+            };
+            if (!gallery) payload.slug = form.elements.slug.value;
+            galleryRequest(gallery ? apiPath('gallery_detail', gallery.id) : apiPath('galleries_list'), gallery ? 'PATCH' : 'POST', payload)
+                .then(function (json) {
+                    if (!json.data || !Number.isInteger(Number(json.data.id)) || Number(json.data.id) <= 0) {
+                        throw new Error('Ungültige Galerie-Antwort.');
+                    }
+                    busy = false;
+                    window.adminCloseModal();
+                    window.adminShowNotification && window.adminShowNotification('success', 'Galerie gespeichert.');
+                    loadGalleries();
+                    loadGallery(json.data.id);
+                }).catch(function (error) {
+                    form.querySelector('[data-gallery-form-status]').textContent = error.message;
+                    galleryError(error);
+                }).finally(function () { busy = false; });
         }
     }
 

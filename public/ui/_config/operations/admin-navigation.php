@@ -1,8 +1,6 @@
 <?php
 
 declare(strict_types=1);
-use App\Core\Support\PermissionBits as Role;
-
 /**
  * Admin sidebar navigation config.
  *
@@ -11,14 +9,9 @@ use App\Core\Support\PermissionBits as Role;
  *   href            – target URL
  *   exact           – if true: active only on exact path match; otherwise prefix match
  *   icon            – filename (without .svg) inside public/ui/_assets/images/admin-icons/
- *   permission_bit  – required bit(s) in role_mask; check is ($roleMask & $bit) !== 0
- *                     Use OR-combined bits (e.g. 4|8 = 12) to allow any of several permissions.
- *                     0 = every logged-in admin.
+ *   permission      – required permission slug, or an array of alternative slugs
  *   match_patterns  – optional array of additional URL prefixes that also activate this item
  *                     (e.g. detail pages under a section)
- *
- * Permission bits used here must match the actual values in the `permissions` table.
- * The bit values are the raw integers stored in role_mask (bitwise AND check).
  */
 
 return [
@@ -27,7 +20,6 @@ return [
         'href' => '/dashboard',
         'exact' => true,
         'icon' => 'home',
-        'permission_bit' => 0, // every logged-in admin
         'match_patterns' => ['/dashboard', '/calender'],
     ],
     [
@@ -35,14 +27,14 @@ return [
         'href' => '/clients',
         'exact' => true,
         'icon' => 'users',
-        'permission_bit' => Role::resolve("view_clients"), // every logged-in admin
+        'permission' => 'client.view',
         'children' => [
             [
                 'label' => 'Clientverwaltung',
                 'href' => '/clients',
                 'exact' => false,
                 'icon' => 'users',
-                'permission_bit' => Role::resolve("view_clients"), // view_clients (8) | manage_clients (16)
+                'permission' => 'client.view',
                 'match_patterns' => [],
             ],
             [
@@ -50,7 +42,7 @@ return [
                 'href' => '/calendar',
                 'exact' => false,
                 'icon' => 'calendar',
-                'permission_bit' => Role::resolve("view_appointments"), // every logged-in admin
+                'permission' => 'booking.view',
                 'match_patterns' => [],
             ],
             [
@@ -58,7 +50,7 @@ return [
                 'href' => '/appointments',
                 'exact' => false,
                 'icon' => 'appointments',
-                'permission_bit' => Role::resolve("view_appointments"), // view_bookings (1) | manage_bookings (2)
+                'permission' => 'booking.view',
                 'match_patterns' => [],
             ],
             [
@@ -66,7 +58,7 @@ return [
                 'href' => '/tickets',
                 'exact' => false,
                 'icon' => 'warning',
-                'permission_bit' => Role::resolve("view_appointments"), // view_tickets (8) | manage_tickets (16)
+                'permission' => 'client.view',
                 'match_patterns' => [],
             ],
             [
@@ -74,7 +66,7 @@ return [
                 'href' => '/projects',
                 'exact' => false,
                 'icon' => 'projects',
-                'permission_bit' => Role::resolve("view_projects"), // view_bookings (1) | manage_bookings (2)
+                'permission' => 'project.view',
                 'match_patterns' => [],
             ],
         ],
@@ -85,14 +77,14 @@ return [
         'href' => '/media',
         'exact' => false,
         'icon' => 'inbox',
-        'permission_bit' => Role::resolve("manage_projects"), // view_media (1) | manage_media (2)
+        'permission' => ['media.view', 'form_template.manage', 'setting.view'],
         'children' => [
             [
                 'label' => 'Formulare',
                 'href' => '/form-templates',
                 'exact' => false,
                 'icon' => 'inbox',
-                'permission_bit' => Role::resolve("manage_projects"), // manage_form_templates
+                'permission' => 'form_template.manage',
                 'match_patterns' => [],
             ],
             [
@@ -100,7 +92,7 @@ return [
                 'href' => '/images',
                 'exact' => false,
                 'icon' => 'images',
-                'permission_bit' => Role::resolve("view_media"), // manage_media
+                'permission' => 'media.view',
                 'match_patterns' => [],
             ],
             [
@@ -108,7 +100,7 @@ return [
                 'href' => '/email-templates',
                 'exact' => false,
                 'icon' => 'inbox',
-                'permission_bit' => Role::resolve("view_media"), // manage_settings (1024) | manage_admin_settings (2048)
+                'permission' => 'setting.view',
                 'match_patterns' => [],
             ],
         ],
@@ -119,14 +111,14 @@ return [
         'href' => '/admin',
         'exact' => false,
         'icon' => 'factory',
-        'permission_bit' => Role::resolve("manage_clients"), // view_media (1) | manage_media (2)
+        'permission' => ['service.view', 'service.manage', 'booking.view', 'finance.view'],
         'children' => [
             [
                 'label' => 'Leistungen',
                 'href' => '/services',
                 'exact' => false,
                 'icon' => 'power',
-                'permission_bit' => Role::resolve("view_services"), // manage_services
+                'permission' => 'service.view',
                 'match_patterns' => [],
             ],
             [
@@ -134,7 +126,7 @@ return [
                 'href' => '/referenced-projects',
                 'exact' => false,
                 'icon' => 'projects',
-                'permission_bit' => Role::resolve('manage_services', 8192),
+                'permission' => 'service.manage',
                 'match_patterns' => [],
             ],
             [
@@ -142,7 +134,7 @@ return [
                 'href' => '/availability',
                 'exact' => false,
                 'icon' => 'calendar',
-                'permission_bit' => Role::resolve("manage_clients"),
+                'permission' => 'booking.manage',
                 'match_patterns' => ['/availability'],
             ],
             [
@@ -150,7 +142,7 @@ return [
                 'href' => '/finance',
                 'exact' => false,
                 'icon' => 'finance',
-                'permission_bit' => Role::resolve("view_finances"), // manage_finance
+                'permission' => 'finance.view',
                 'match_patterns' => [],
             ],
         ],
@@ -161,22 +153,30 @@ return [
         'href' => '/admin',
         'exact' => false,
         'icon' => 'users',
-        'permission_bit' => Role::resolve("view_users"), // view_media (1) | manage_media (2)
+        'permission' => ['user.view', 'admin_setting.manage', 'setting.view'],
         'children' => [
             [
                 'label' => 'Benutzerverwaltung',
                 'href' => '/users',
                 'exact' => false,
                 'icon' => 'users',
-                'permission_bit' => Role::resolve("view_users"), // manage_users
+                'permission' => 'user.view',
                 'match_patterns' => [],
+            ],
+            [
+                'label' => 'Rollen & Berechtigungen',
+                'href' => '/roles',
+                'exact' => false,
+                'icon' => 'users',
+                'permission' => 'user.manage',
+                'match_patterns' => ['/roles'],
             ],
             [
                 'label' => 'Einstellungen',
                 'href' => '/settings',
                 'exact' => false,
                 'icon' => 'settings',
-                'permission_bit' => Role::resolve("view_settings"), // manage_settings (1024) | manage_admin_settings (2048)
+                'permission' => 'setting.view',
                 'match_patterns' => [],
             ],
         ],

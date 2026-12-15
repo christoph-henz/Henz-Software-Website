@@ -11,14 +11,11 @@ use App\Core\Http\Response;
 use App\Services\ClientFieldEncryptionService;
 use App\Services\EmailAutomationService;
 use App\Services\InvoicePdfService;
-use App\Core\Support\PermissionBits;
 use DateTimeImmutable;
 use DateTimeZone;
 
 final class AppointmentAdminController extends BaseApiController
 {
-    private const VIEW_APPOINTMENT_MASK = 1;
-    private const MANAGE_APPOINTMENT_MASK = 2;
     private const BERLIN_TIMEZONE = 'Europe/Berlin';
     private ?bool $invoiceTableAvailable = null;
     private ?bool $invoicePdfColumnAvailable = null;
@@ -841,27 +838,17 @@ final class AppointmentAdminController extends BaseApiController
 
     private function canViewAppointments(Request $request): bool
     {
-        $roleMask = $this->getUserRoleMask($request);
-        $viewMask = PermissionBits::resolve('view_appointments', self::VIEW_APPOINTMENT_MASK);
-        $manageMask = PermissionBits::resolve('manage_appointments', self::MANAGE_APPOINTMENT_MASK);
-
-        return ($roleMask & $viewMask) !== 0 || ($roleMask & $manageMask) !== 0;
+        return $this->hasPermission($request, 'booking.view');
     }
 
     private function canManageAppointments(Request $request): bool
     {
-        $roleMask = $this->getUserRoleMask($request);
-        $manageMask = PermissionBits::resolve('manage_appointments', self::MANAGE_APPOINTMENT_MASK);
-
-        return ($roleMask & $manageMask) !== 0;
+        return $this->hasPermission($request, 'booking.manage');
     }
 
     private function canStornoAppointments(Request $request): bool
     {
-        $roleMask = $this->getUserRoleMask($request);
-        $stornoMask = PermissionBits::resolve('storno_appointment', 4);
-
-        return ($roleMask & $stornoMask) !== 0;
+        return $this->hasPermission($request, 'booking.manage');
     }
 
     /**
@@ -888,19 +875,6 @@ final class AppointmentAdminController extends BaseApiController
             'recipient_email' => $recipientEmail,
             'client_first_name' => $clientFirstName,
         ];
-    }
-
-    private function getUserRoleMask(Request $request): int
-    {
-        $session = $request->session();
-        $sessionKey = (string) config('admin.session_key', 'admin_user');
-        $adminUser = $session[$sessionKey] ?? null;
-
-        if (!is_array($adminUser)) {
-            return 0;
-        }
-
-        return (int) ($adminUser['role_mask'] ?? 0);
     }
 
     private function getUserId(Request $request): ?int
