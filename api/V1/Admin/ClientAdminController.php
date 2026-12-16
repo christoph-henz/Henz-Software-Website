@@ -6,6 +6,8 @@ namespace App\Controllers\Api\V1\Admin;
 
 use App\Controllers\Api\BaseApiController;
 use App\Core\Database\Database;
+use App\Core\Exceptions\NotFoundHttpException;
+use App\Core\Exceptions\ValidationHttpException;
 use App\Core\Http\Request;
 use App\Core\Http\Response;
 use App\Core\Logging\Logger;
@@ -13,8 +15,12 @@ use App\Services\ClientFieldEncryptionService;
 use App\Services\ContractPdfService;
 use App\Services\EmailAutomationService;
 use App\Services\EmailLogPrivacyService;
+use App\Services\FormRecordValidationService;
+use App\Services\FormTemplatePdfService;
+use App\Services\FormTemplateService;
 use App\Services\InvoicePdfService;
 use DateTimeImmutable;
+use DateTimeZone;
 use finfo;
 
 final class ClientAdminController extends BaseApiController
@@ -48,6 +54,7 @@ final class ClientAdminController extends BaseApiController
         $direction = in_array($direction, ['asc', 'desc'], true) ? $direction : 'asc';
 
         $sortMap = [
+            'company_name',
             'name',
             'email',
             'phone',
@@ -61,17 +68,21 @@ final class ClientAdminController extends BaseApiController
         $search = trim((string) $request->query('q', ''));
 
         $pdo = app(Database::class)->connection();
-        $stmt = $pdo->query('SELECT id, name, email, phone, address, created_at FROM clients');
+        $stmt = $pdo->query('SELECT id, company_name, name, email, phone, address, created_at FROM clients');
         $rows = $stmt !== false ? $stmt->fetchAll(\PDO::FETCH_ASSOC) : [];
         $rows = app(ClientFieldEncryptionService::class)->decryptClientRows(is_array($rows) ? $rows : []);
 
         if ($search !== '') {
             $needle = strtolower($search);
             $rows = array_values(array_filter($rows, static function (array $row) use ($needle): bool {
+                $companyName = strtolower(trim((string) ($row['company_name'] ?? '')));
                 $name = strtolower(trim((string) ($row['name'] ?? '')));
                 $email = strtolower(trim((string) ($row['email'] ?? '')));
                 $phone = strtolower(trim((string) ($row['phone'] ?? '')));
-                return str_contains($name, $needle) || str_contains($email, $needle) || str_contains($phone, $needle);
+                return str_contains($companyName, $needle)
+                    || str_contains($name, $needle)
+                    || str_contains($email, $needle)
+                    || str_contains($phone, $needle);
             }));
         }
 
@@ -161,10 +172,12 @@ final class ClientAdminController extends BaseApiController
         }
 
         $phone = trim((string) ($payload['phone'] ?? ''));
+        $companyName = trim((string) ($payload['company_name'] ?? ''));
         $address = trim((string) ($payload['address'] ?? ''));
         $now = date('Y-m-d H:i:s');
 
         $columns = [
+            'company_name',
             'name',
             'email',
             'phone',
@@ -173,6 +186,7 @@ final class ClientAdminController extends BaseApiController
             'updated_at',
         ];
         $placeholders = [
+            ':company_name',
             ':name',
             ':email',
             ':phone',
@@ -181,6 +195,7 @@ final class ClientAdminController extends BaseApiController
             ':updated_at',
         ];
         $bindings = [
+            ':company_name' => $companyName !== '' ? $companyName : null,
             ':name' => $name,
             ':email' => $email,
             ':phone' => $phone !== '' ? $phone : null,
@@ -307,6 +322,12 @@ final class ClientAdminController extends BaseApiController
                 $fields[] = 'name = :name';
                 $bindings[':name'] = $name;
             }
+        }
+
+        if (array_key_exists('company_name', $payload)) {
+            $companyName = trim((string) ($payload['company_name'] ?? ''));
+            $fields[] = 'company_name = :company_name';
+            $bindings[':company_name'] = $companyName !== '' ? $companyName : null;
         }
 
         // Backward compatibility for old payloads still sending first/last name.
@@ -508,6 +529,39 @@ final class ClientAdminController extends BaseApiController
         ]);
     }
 
+    public function contractTemplates(Request $request): Response
+    {
+        if (!$this->canManageClients($request)) {
+            return $this->fail('Forbidden', 403, [
+                'permission' => ['insufficient_role'],
+            ]);
+        }
+
+        $result = app(FormTemplateService::class)->list([
+            'is_active' => 1,
+            'include_deleted' => false,
+        ], 'name', 'ASC', 1, 100);
+        $templates = [];
+        foreach ($result['data'] as $template) {
+            try {
+                $version = app(FormTemplateService::class)->getLatestVersion((int) ($template['id'] ?? 0));
+            } catch (NotFoundHttpException) {
+                continue;
+            }
+
+            $templates[] = [
+                'id' => (int) ($template['id'] ?? 0),
+                'name' => (string) ($template['name'] ?? 'Vertragsvorlage'),
+                'template_key' => (string) ($template['template_key'] ?? ''),
+                'currentVersionId' => (int) ($version['id'] ?? 0),
+                'currentVersionNo' => (int) ($version['version_no'] ?? 0),
+                'schemaJson' => is_array($version['schema_json'] ?? null) ? $version['schema_json'] : [],
+            ];
+        }
+
+        return $this->ok(['templates' => $templates]);
+    }
+
     public function contracts(Request $request): Response
     {
         if (!$this->canViewClients($request)) {
@@ -543,6 +597,103 @@ final class ClientAdminController extends BaseApiController
         ]);
     }
 
+    public function consents(Request $request): Response
+    {
+        if (!$this->canViewClients($request)) {
+            return $this->fail('Forbidden', 403, [
+                'permission' => ['insufficient_role'],
+            ]);
+        }
+
+        $clientId = (int) $request->attribute('id', 0);
+        if ($clientId <= 0 || $this->fetchClient($clientId) === null) {
+            return $this->fail('Client not found', 404);
+        }
+
+        try {
+            $statement = app(Database::class)->connection()->prepare(
+                'SELECT c.*,
+                        a.appointment_date AS booking_scheduled_at,
+                        a.status AS request_status,
+                        a.created_at AS request_created_at
+                 FROM consents c
+                 LEFT JOIN appointments a ON a.id = c.client_request_id
+                 LEFT JOIN contracts contract_row ON contract_row.id = c.contract_id
+                 WHERE a.client_id = :appointment_client_id
+                    OR contract_row.client_id = :contract_client_id
+                 ORDER BY c.accepted_at DESC, c.id DESC'
+            );
+            $statement->execute([
+                'appointment_client_id' => $clientId,
+                'contract_client_id' => $clientId,
+            ]);
+            $rows = $statement->fetchAll(\PDO::FETCH_ASSOC);
+        } catch (\Throwable $exception) {
+            if ($exception instanceof \PDOException) {
+                app(Logger::class)->warning('client.consents.load_failed', [
+                    'client_id' => $clientId,
+                    'error' => $exception->getMessage(),
+                ]);
+            }
+            return $this->ok(['consents' => []]);
+        }
+
+        return $this->ok([
+            'consents' => array_map(
+                fn (array $row): array => $this->formatConsentRow($row),
+                is_array($rows) ? $rows : []
+            ),
+        ]);
+    }
+
+    public function packages(Request $request): Response
+    {
+        if (!$this->canViewClients($request)) {
+            return $this->fail('Forbidden', 403, [
+                'permission' => ['insufficient_role'],
+            ]);
+        }
+
+        $clientId = (int) $request->attribute('id', 0);
+        if ($clientId <= 0 || $this->fetchClient($clientId) === null) {
+            return $this->fail('Client not found', 404);
+        }
+
+        try {
+            $pdo = app(Database::class)->connection();
+            $tableCheck = $pdo->prepare(
+                'SELECT 1 FROM information_schema.tables
+                 WHERE table_schema = DATABASE() AND table_name = :table_name LIMIT 1'
+            );
+            $tableCheck->execute(['table_name' => 'package_purchases']);
+            if ($tableCheck->fetchColumn() === false) {
+                return $this->ok(['packages' => []]);
+            }
+
+            $statement = $pdo->prepare(
+                'SELECT pp.*
+                 FROM package_purchases pp
+                 WHERE pp.client_id = :client_id
+                 ORDER BY pp.purchased_at DESC, pp.id DESC'
+            );
+            $statement->execute(['client_id' => $clientId]);
+            $rows = $statement->fetchAll(\PDO::FETCH_ASSOC);
+        } catch (\Throwable $exception) {
+            app(Logger::class)->warning('client.packages.load_failed', [
+                'client_id' => $clientId,
+                'error' => $exception->getMessage(),
+            ]);
+            return $this->ok(['packages' => []]);
+        }
+
+        return $this->ok([
+            'packages' => array_map(
+                fn (array $row): array => $this->formatPackageRow($row),
+                is_array($rows) ? $rows : []
+            ),
+        ]);
+    }
+
     public function createContract(Request $request): Response
     {
         if (!$this->canManageClients($request)) {
@@ -572,6 +723,55 @@ final class ClientAdminController extends BaseApiController
         $builderData = is_array($payload['builder_data'] ?? null)
             ? (array) $payload['builder_data']
             : [];
+        $templateId = (int) ($payload['template_id'] ?? 0);
+        $templateVersionId = (int) ($payload['template_version_id'] ?? 0);
+        $templateValues = is_array($payload['template_values'] ?? null)
+            ? (array) $payload['template_values']
+            : [];
+        $template = null;
+        $templateVersion = null;
+
+        if ($templateId > 0) {
+            try {
+                $templateService = app(FormTemplateService::class);
+                $template = $templateService->getById($templateId);
+                $templateVersion = $templateVersionId > 0
+                    ? $templateService->getVersionById($templateId, $templateVersionId)
+                    : $templateService->getLatestVersion($templateId);
+
+                if (!($template['is_active'] ?? false)) {
+                    return $this->fail('Contract template is not active', 422, [
+                        'template_id' => ['inactive'],
+                    ]);
+                }
+
+                $schema = is_array($templateVersion['schema_json'] ?? null) ? $templateVersion['schema_json'] : [];
+                $templateValues = app(FormRecordValidationService::class)
+                    ->validateAndNormalizePayload($templateValues, $schema, 'Europe/Berlin', true);
+                $contractText = app(FormTemplatePdfService::class)
+                    ->renderFilledTemplateVersionText($templateVersion, $templateValues);
+                $builderData = array_merge($builderData, $templateValues);
+                if (array_key_exists('pg_start', $templateValues)) {
+                    $startDate = $this->normalizeContractTemplateDate($templateValues['pg_start']);
+                }
+                if (array_key_exists('pg_end', $templateValues)) {
+                    $endDate = $this->normalizeContractTemplateDate($templateValues['pg_end']);
+                }
+                if (array_key_exists('pg_payment_once', $templateValues)) {
+                    $builderData['setup_fee'] = $templateValues['pg_payment_once'];
+                }
+                if (array_key_exists('pg_payment_recurrent', $templateValues)) {
+                    $builderData['monthly_fee'] = $templateValues['pg_payment_recurrent'];
+                }
+                if ($title === '') {
+                    $title = trim((string) ($template['name'] ?? 'Vertrag'));
+                }
+            } catch (NotFoundHttpException $exception) {
+                return $this->fail($exception->getMessage(), 404);
+            } catch (ValidationHttpException $exception) {
+                return $this->fail('Die Vertragsvorlage enthält fehlende oder fehlerhafte Angaben.', 422, $exception->errors());
+            }
+        }
 
         $errors = [];
         if ($projectId <= 0) {
@@ -599,6 +799,9 @@ final class ClientAdminController extends BaseApiController
             return $this->fail('Validation failed', 422, $errors);
         }
 
+        $builderData['start_date'] = $normalizedStartDate;
+        $builderData['end_date'] = $normalizedEndDate;
+
         if ($this->fetchProjectForClient($clientId, $projectId) === null) {
             return $this->fail('Validation failed', 422, [
                 'project_id' => ['invalid_for_client'],
@@ -608,11 +811,17 @@ final class ClientAdminController extends BaseApiController
         $actorId = $this->actorId($request);
         $now = date('Y-m-d H:i:s');
         $termsPayload = [
-            'kind' => 'builder',
+            'kind' => $templateId > 0 ? 'template' : 'builder',
             'title' => $title,
             'text' => $contractText,
             'builder_data' => $builderData,
         ];
+        if ($templateId > 0 && is_array($templateVersion)) {
+            $termsPayload['template_id'] = $templateId;
+            $termsPayload['template_version_id'] = (int) ($templateVersion['id'] ?? $templateVersionId);
+            $termsPayload['template_version_no'] = (int) ($templateVersion['version_no'] ?? 0);
+            $termsPayload['template_values'] = $templateValues;
+        }
 
         $terms = $this->encodeContractTermsPayload($termsPayload);
 
@@ -631,7 +840,17 @@ final class ClientAdminController extends BaseApiController
         ]);
 
         try {
-            $pdfMeta = app(ContractPdfService::class)->generateAndStore($contractId, $title, $contractText, $builderData);
+            $pdfMeta = $templateId > 0 && is_array($template) && is_array($templateVersion)
+                ? app(ContractPdfService::class)->generateFromTemplateAndStore(
+                    $contractId,
+                    $template,
+                    $templateVersion,
+                    $templateValues,
+                    (string) ($client['name'] ?? ''),
+                    (string) ($client['address'] ?? ''),
+                    (string) ($client['company_name'] ?? '')
+                )
+                : app(ContractPdfService::class)->generateAndStore($contractId, $title, $contractText, $builderData);
             $termsPayload['file'] = [
                 'storage_path' => (string) ($pdfMeta['storage_path'] ?? ''),
                 'original_filename' => (string) ($pdfMeta['original_filename'] ?? ('vertrag-' . $contractId . '.pdf')),
@@ -890,41 +1109,10 @@ final class ClientAdminController extends BaseApiController
 
         $termsPayload = $this->decodeContractTermsPayload((string) ($row['terms'] ?? ''));
 
-        if ((string) ($termsPayload['kind'] ?? '') === 'builder') {
-            try {
-                $builderData = is_array($termsPayload['builder_data'] ?? null)
-                    ? (array) $termsPayload['builder_data']
-                    : [];
-
-                $normalizedTitle = $this->sanitizeContractTitle((string) ($termsPayload['title'] ?? ''));
-
-                $pdfMeta = app(ContractPdfService::class)->generateAndStore(
-                    $contractId,
-                    $normalizedTitle,
-                    trim((string) ($termsPayload['text'] ?? '')),
-                    $builderData
-                );
-
-                $termsPayload['title'] = $normalizedTitle;
-
-                $termsPayload['file'] = [
-                    'storage_path' => (string) ($pdfMeta['storage_path'] ?? ''),
-                    'original_filename' => (string) ($pdfMeta['original_filename'] ?? ('vertrag-' . $contractId . '.pdf')),
-                    'mime_type' => (string) ($pdfMeta['mime_type'] ?? 'application/pdf'),
-                    'size_bytes' => (int) ($pdfMeta['file_size'] ?? 0),
-                    'sha256' => (string) ($pdfMeta['sha256'] ?? ''),
-                    'generated_at' => (string) ($pdfMeta['generated_at'] ?? date('Y-m-d H:i:s')),
-                ];
-
-                db('contracts')
-                    ->where('id', $contractId)
-                    ->update([
-                        'terms' => $this->encodeContractTermsPayload($termsPayload),
-                        'document_path' => trim((string) ($pdfMeta['storage_path'] ?? '')),
-                        'updated_at' => date('Y-m-d H:i:s'),
-                    ]);
-            } catch (\Throwable) {
-                // Continue with existing file metadata if regeneration fails.
+        if (in_array((string) ($termsPayload['kind'] ?? ''), ['builder', 'template'], true)) {
+            $regenerated = $this->regenerateStoredContractPdf($row, $termsPayload);
+            if (is_array($regenerated)) {
+                $termsPayload = $regenerated;
             }
         }
 
@@ -1965,6 +2153,34 @@ final class ClientAdminController extends BaseApiController
         return $value;
     }
 
+    private function normalizeContractTemplateDate(mixed $value): string
+    {
+        if (is_int($value) || is_float($value) || (is_string($value) && ctype_digit(trim($value)))) {
+            $timestamp = (int) $value;
+            if ($timestamp > 1000000000) {
+                return (new DateTimeImmutable('@' . $timestamp))
+                    ->setTimezone(new DateTimeZone('Europe/Berlin'))
+                    ->format('Y-m-d');
+            }
+        }
+
+        if (!is_scalar($value)) {
+            return '';
+        }
+
+        $input = trim((string) $value);
+        if ($this->normalizeDate($input) !== null) {
+            return $input;
+        }
+
+        $date = DateTimeImmutable::createFromFormat('!d.m.Y', $input, new DateTimeZone('Europe/Berlin'));
+        if ($date instanceof DateTimeImmutable && $date->format('d.m.Y') === $input) {
+            return $date->format('Y-m-d');
+        }
+
+        return $input;
+    }
+
     private function isEmailAlreadyUsed(string $email, ?int $excludeId = null): bool
     {
         $pdo = app(Database::class)->connection();
@@ -2035,6 +2251,7 @@ final class ClientAdminController extends BaseApiController
 
         $selectColumns = [
             'id',
+            'company_name',
             'name',
             'email',
             'phone',
@@ -2064,6 +2281,7 @@ final class ClientAdminController extends BaseApiController
     {
         return [
             'id' => (int) ($row['id'] ?? 0),
+            'company_name' => (string) ($row['company_name'] ?? ''),
             'name' => (string) ($row['name'] ?? ''),
             'phone' => (string) ($row['phone'] ?? ''),
             'address' => (string) ($row['address'] ?? ''),
@@ -2077,6 +2295,7 @@ final class ClientAdminController extends BaseApiController
     {
         return [
             'id' => (int) ($row['id'] ?? 0),
+            'company_name' => (string) ($row['company_name'] ?? ''),
             'name' => (string) ($row['name'] ?? ''),
             'phone' => (string) ($row['phone'] ?? ''),
             'address' => (string) ($row['address'] ?? ''),
@@ -2571,17 +2790,27 @@ final class ClientAdminController extends BaseApiController
             ? (array) $payload['builder_data']
             : [];
 
-        $setupFee = $this->toMoneyValue($builderData['setup_fee'] ?? 0);
-        $monthlyFee = $this->toMoneyValue($builderData['monthly_fee'] ?? 0);
+        $hasTemplateSetupFee = array_key_exists('pg_payment_once', $builderData);
+        $hasTemplateMonthlyFee = array_key_exists('pg_payment_recurrent', $builderData);
+        $setupFee = $this->toMoneyValue(
+            $hasTemplateSetupFee
+                ? $builderData['pg_payment_once']
+                : ($builderData['setup_fee'] ?? 0)
+        );
+        $monthlyFee = $this->toMoneyValue(
+            $hasTemplateMonthlyFee
+                ? $builderData['pg_payment_recurrent']
+                : ($builderData['monthly_fee'] ?? 0)
+        );
 
         $contractText = trim((string) ($payload['text'] ?? ''));
-        if ($setupFee <= 0.0) {
+        if (!$hasTemplateSetupFee && $setupFee <= 0.0) {
             $setupFee = $this->extractFeeFromContractText(
                 $contractText,
                 ['einrichtungsgebühr', 'einrichtungsgebuehr']
             );
         }
-        if ($monthlyFee <= 0.0) {
+        if (!$hasTemplateMonthlyFee && $monthlyFee <= 0.0) {
             $monthlyFee = $this->extractFeeFromContractText(
                 $contractText,
                 ['wartungsgebühr', 'wartungsgebuehr', 'monatliche vergütung', 'monatliche verguetung']
@@ -2592,6 +2821,9 @@ final class ClientAdminController extends BaseApiController
         $rawServices = $builderData['services'] ?? [];
         if (is_array($rawServices)) {
             foreach ($rawServices as $line) {
+                if (is_array($line)) {
+                    $line = $line['description'] ?? $line['name'] ?? $line['label'] ?? $line['service'] ?? '';
+                }
                 $text = trim((string) $line);
                 if ($text !== '') {
                     $services[] = $text;
@@ -2611,7 +2843,7 @@ final class ClientAdminController extends BaseApiController
             'monthly_fee' => $monthlyFee,
             'services' => $services,
             'has_prior_invoice' => $hasPriorInvoice,
-            'include_setup_fee' => $hasPriorInvoice,
+            'include_setup_fee' => !$hasPriorInvoice,
         ];
     }
 
@@ -2693,7 +2925,7 @@ final class ClientAdminController extends BaseApiController
     {
         $payload = $this->decodeContractTermsPayload((string) ($row['terms'] ?? ''));
         $kind = (string) ($payload['kind'] ?? 'legacy');
-        if (!in_array($kind, ['builder', 'upload', 'legacy'], true)) {
+        if (!in_array($kind, ['builder', 'template', 'upload', 'legacy'], true)) {
             $kind = 'legacy';
         }
 
@@ -2704,7 +2936,7 @@ final class ClientAdminController extends BaseApiController
         $file = is_array($payload['file'] ?? null) ? $payload['file'] : null;
         $title = $this->resolveContractTitle($payload, $row, $file);
 
-        $builderText = $kind === 'builder'
+        $builderText = in_array($kind, ['builder', 'template'], true)
             ? trim((string) ($payload['text'] ?? ''))
             : '';
 
@@ -3007,42 +3239,93 @@ final class ClientAdminController extends BaseApiController
             $builderData['end_date'] = trim((string) ($contractRow['end_date'] ?? ''));
         }
 
-        try {
-            $pdfMeta = app(ContractPdfService::class)->generateAndStore(
-                $contractId,
-                $title,
-                $text,
-                $builderData
-            );
-        } catch (\Throwable) {
+        $regenerated = $this->regenerateStoredContractPdf($contractRow, $termsPayload);
+        if (!is_array($regenerated)) {
             return null;
         }
-
-        $termsPayload['title'] = $title;
-        $termsPayload['text'] = $text;
-        $termsPayload['builder_data'] = $builderData;
-        $termsPayload['kind'] = $kind !== '' ? $kind : 'legacy';
+        $termsPayload = $regenerated;
         if (!array_key_exists('active', $termsPayload)) {
             $termsPayload['active'] = true;
         }
-        $termsPayload['file'] = [
-            'storage_path' => (string) ($pdfMeta['storage_path'] ?? ''),
-            'original_filename' => (string) ($pdfMeta['original_filename'] ?? ('vertrag-' . $contractId . '.pdf')),
-            'mime_type' => (string) ($pdfMeta['mime_type'] ?? 'application/pdf'),
-            'size_bytes' => (int) ($pdfMeta['file_size'] ?? 0),
-            'sha256' => (string) ($pdfMeta['sha256'] ?? ''),
-            'generated_at' => (string) ($pdfMeta['generated_at'] ?? date('Y-m-d H:i:s')),
-        ];
-
-        db('contracts')
-            ->where('id', $contractId)
-            ->update([
-                'terms' => $this->encodeContractTermsPayload($termsPayload),
-                'document_path' => trim((string) ($pdfMeta['storage_path'] ?? '')),
-                'updated_at' => date('Y-m-d H:i:s'),
-            ]);
 
         return $termsPayload;
+    }
+
+    /**
+     * @param array<string, mixed> $contractRow
+     * @param array<string, mixed> $termsPayload
+     * @return array<string, mixed>|null
+     */
+    private function regenerateStoredContractPdf(array $contractRow, array $termsPayload): ?array
+    {
+        $contractId = (int) ($contractRow['id'] ?? 0);
+        $kind = trim((string) ($termsPayload['kind'] ?? 'legacy'));
+        if ($contractId <= 0 || !in_array($kind, ['builder', 'template'], true)) {
+            return null;
+        }
+
+        try {
+            $title = $this->sanitizeContractTitle((string) ($termsPayload['title'] ?? ''));
+            if ($kind === 'template') {
+                $templateId = (int) ($termsPayload['template_id'] ?? 0);
+                $versionId = (int) ($termsPayload['template_version_id'] ?? 0);
+                if ($templateId <= 0 || $versionId <= 0) {
+                    return null;
+                }
+
+                $templateService = app(FormTemplateService::class);
+                $template = $templateService->getById($templateId, true);
+                $version = $templateService->getVersionById($templateId, $versionId);
+                $values = is_array($termsPayload['template_values'] ?? null)
+                    ? $termsPayload['template_values']
+                    : [];
+                $client = $this->fetchClient((int) ($contractRow['client_id'] ?? 0));
+                $pdfMeta = app(ContractPdfService::class)->generateFromTemplateAndStore(
+                    $contractId,
+                    $template,
+                    $version,
+                    $values,
+                    is_array($client) ? (string) ($client['name'] ?? '') : '',
+                    is_array($client) ? (string) ($client['address'] ?? '') : '',
+                    is_array($client) ? (string) ($client['company_name'] ?? '') : ''
+                );
+                if ($title === '') {
+                    $title = trim((string) ($template['name'] ?? 'Vertrag'));
+                }
+            } else {
+                $builderData = is_array($termsPayload['builder_data'] ?? null)
+                    ? $termsPayload['builder_data']
+                    : [];
+                $pdfMeta = app(ContractPdfService::class)->generateAndStore(
+                    $contractId,
+                    $title,
+                    trim((string) ($termsPayload['text'] ?? '')),
+                    $builderData
+                );
+            }
+
+            $termsPayload['title'] = $title;
+            $termsPayload['file'] = [
+                'storage_path' => (string) ($pdfMeta['storage_path'] ?? ''),
+                'original_filename' => (string) ($pdfMeta['original_filename'] ?? ('vertrag-' . $contractId . '.pdf')),
+                'mime_type' => (string) ($pdfMeta['mime_type'] ?? 'application/pdf'),
+                'size_bytes' => (int) ($pdfMeta['file_size'] ?? 0),
+                'sha256' => (string) ($pdfMeta['sha256'] ?? ''),
+                'generated_at' => (string) ($pdfMeta['generated_at'] ?? date('Y-m-d H:i:s')),
+            ];
+
+            db('contracts')
+                ->where('id', $contractId)
+                ->update([
+                    'terms' => $this->encodeContractTermsPayload($termsPayload),
+                    'document_path' => trim((string) ($pdfMeta['storage_path'] ?? '')),
+                    'updated_at' => date('Y-m-d H:i:s'),
+                ]);
+
+            return $termsPayload;
+        } catch (\Throwable) {
+            return null;
+        }
     }
 
     /** @return bool|null */

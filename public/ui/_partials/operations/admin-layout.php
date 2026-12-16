@@ -38,15 +38,13 @@ $extraScripts = (string) ($extraScripts ?? '');
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title><?= htmlspecialchars($pageTitle, ENT_QUOTES, 'UTF-8'); ?></title>
     
-    <!-- PWA Manifest and Mobile Web App -->
-    <link rel="manifest" href="/manifest.json" />
+    <!-- Mobile Web App -->
     <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#060a0f" />
     <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f4f8fc" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="apple-mobile-web-app-title" content="Praxis" />
-    <link rel="apple-touch-icon" href="/ui/_assets/images/pwa-icon-192.png" />
+    <meta name="apple-mobile-web-app-title" content="Henz Software Operations" />
     
     <link rel="stylesheet" href="/ui/_assets/css/theme.css" />
     <link rel="stylesheet" href="/ui/_assets/css/tailwind.css" />
@@ -82,7 +80,6 @@ $extraScripts = (string) ($extraScripts ?? '');
 <div id="adminToastContainer" class="admin-toast-container fixed right-4 bottom-4 z-80 flex w-[min(92vw,24rem)] flex-col gap-2 pointer-events-none" aria-live="polite" aria-label="Benachrichtigungen"></div>
 
 <script src="/ui/_assets/js/admin-ui.js" defer></script>
-<script src="/ui/_assets/js/pwa-register.js" defer></script>
 <?= $extraScripts ?>
 
 </body>

@@ -174,6 +174,18 @@ final class FormTemplateService
         return FormTemplateVersionDto::fromRow($row)->toArray();
     }
 
+    /** @return array<string, mixed> */
+    public function getLatestVersion(int $templateId): array
+    {
+        $this->ensureTemplateExists($templateId);
+        $row = $this->versions->findLatestByTemplateId($templateId);
+        if ($row === null) {
+            throw new NotFoundHttpException('Template version not found');
+        }
+
+        return FormTemplateVersionDto::fromRow($row)->toArray();
+    }
+
     /** @param array<string, mixed> $schema */
     /** @return array<string, mixed> */
     public function publishVersion(int $templateId, int $actorUserId, array $schema): array
@@ -233,7 +245,7 @@ final class FormTemplateService
             $fieldKey = trim((string) ($item['field_key'] ?? ''));
             $type = trim((string) ($item['type'] ?? ''));
 
-            if ($fieldKey !== '' && $type !== '' && !in_array($type, ['section', 'letterhead'], true)) {
+            if ($fieldKey !== '' && $type !== '' && !in_array($type, ['section', 'group', 'letterhead', 'page_break'], true)) {
                 return true;
             }
 

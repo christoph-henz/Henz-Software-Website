@@ -153,9 +153,12 @@ Router::group('', function (): void {
     Router::post('/form-templates/data', [FormTemplateAdminController::class, 'store'])->name('admin.session_templates.data.store');
     Router::patch('/form-templates/data/{id}', [FormTemplateAdminController::class, 'update'])->name('admin.session_templates.data.update');
     Router::delete('/form-templates/data/{id}', [FormTemplateAdminController::class, 'destroy'])->name('admin.session_templates.data.delete');
+    Router::get('/form-templates/data/{id}/versions', [FormTemplateAdminController::class, 'listVersions'])->name('admin.session_templates.data.versions.index');
+    Router::get('/form-templates/{id}', [FormTemplatesPageController::class, 'show'])->name('admin.session_templates.show');
+    Router::get('/form-templates/{id}/settings', [FormTemplatesPageController::class, 'showSettings'])->name('admin.session_templates.settings');
+    Router::get('/form-templates/{id}/versions', [FormTemplatesPageController::class, 'showVersions'])->name('admin.session_templates.versions');
     Router::get('/form-templates/{id}/editor', [FormTemplatesPageController::class, 'showEditor'])->name('admin.session_templates.editor');
     Router::get('/form-templates/{id}/editor/{version_no}', [FormTemplatesPageController::class, 'showEditorVersion'])->name('admin.session_templates.editor_version');
-    Router::get('/form-templates/data/{id}/versions', [FormTemplateAdminController::class, 'listVersions'])->name('admin.session_templates.data.versions.index');
     Router::get('/form-templates/data/{id}/versions/{version_id}', [FormTemplateAdminController::class, 'showVersion'])->name('admin.session_templates.data.versions.show');
     Router::get('/form-templates/data/{id}/versions/{version_id}/pdf', [FormTemplateAdminController::class, 'exportVersionPdf'])->name('admin.session_templates.data.versions.pdf');
     Router::post('/form-templates/data/{id}/versions', [FormTemplateAdminController::class, 'publishVersion'])->name('admin.session_templates.data.versions.store');
@@ -193,12 +196,14 @@ Router::group('', function (): void {
     Router::delete('/roles/data/{id}', [RoleAdminController::class, 'destroy'])->name('admin.roles.data.destroy');
     Router::get('/clients/data', [ClientAdminController::class, 'index'])->name('admin.clients.data.index');
     Router::post('/clients/data', [ClientAdminController::class, 'store'])->name('admin.clients.data.store');
+    Router::get('/clients/data/contract-templates', [ClientAdminController::class, 'contractTemplates'])->name('admin.clients.data.contract_templates');
     Router::get('/clients/data/validate-email', [ClientAdminController::class, 'validateEmail'])->name('admin.clients.data.validate_email');
     Router::get('/clients/data/{id}', [ClientAdminController::class, 'show'])->name('admin.clients.data.show');
     Router::patch('/clients/data/{id}', [ClientAdminController::class, 'update'])->name('admin.clients.data.update');
     Router::get('/clients/data/{id}/history', [ClientAdminController::class, 'history'])->name('admin.clients.data.history');
     Router::get('/clients/data/{id}/appointments', [ClientAdminController::class, 'appointments'])->name('admin.clients.data.appointments');
     Router::get('/clients/data/{id}/consents', [ClientAdminController::class, 'consents'])->name('admin.clients.data.consents');
+    Router::get('/clients/data/{id}/packages', [ClientAdminController::class, 'packages'])->name('admin.clients.data.packages');
     Router::get('/clients/data/{id}/tickets', [ClientAdminController::class, 'tickets'])->name('admin.clients.data.tickets');
     Router::get('/tickets/data', [ClientAdminController::class, 'ticketsIndex'])->name('admin.tickets.data.index');
     Router::get('/tickets/data/summary', [ClientAdminController::class, 'ticketsSummary'])->name('admin.tickets.data.summary');

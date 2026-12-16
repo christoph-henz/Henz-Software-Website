@@ -12,6 +12,37 @@ $pdfService = new ContractPdfService();
 $extract = new ReflectionMethod($controller, 'extractCanonicalContractText');
 $encode = new ReflectionMethod($controller, 'encodeContractTermsPayload');
 $pdfExtract = new ReflectionMethod($pdfService, 'extractCanonicalContractText');
+$normalizeTemplateDate = new ReflectionMethod($controller, 'normalizeContractTemplateDate');
+$extractInvoiceTemplate = new ReflectionMethod($controller, 'extractContractInvoiceTemplate');
+
+$templateTimestamp = (new DateTimeImmutable('2026-08-01', new DateTimeZone('Europe/Berlin')))->getTimestamp();
+if ($normalizeTemplateDate->invoke($controller, $templateTimestamp) !== '2026-08-01') {
+    throw new RuntimeException('Template date timestamps must be converted to contract dates.');
+}
+
+$invoiceTemplate = $extractInvoiceTemplate->invoke($controller, [
+    'text' => '',
+    'builder_data' => [
+        'pg_payment_once' => 1250.0,
+        'pg_payment_recurrent' => 85.0,
+    ],
+], false);
+if (($invoiceTemplate['setup_fee'] ?? null) !== 1250.0
+    || ($invoiceTemplate['monthly_fee'] ?? null) !== 85.0
+    || ($invoiceTemplate['include_setup_fee'] ?? null) !== true) {
+    throw new RuntimeException('Template payment values must be forwarded to the first invoice.');
+}
+
+$followUpInvoiceTemplate = $extractInvoiceTemplate->invoke($controller, [
+    'text' => '',
+    'builder_data' => [
+        'pg_payment_once' => 1250.0,
+        'pg_payment_recurrent' => 85.0,
+    ],
+], true);
+if (($followUpInvoiceTemplate['include_setup_fee'] ?? null) !== false) {
+    throw new RuntimeException('The one-time fee must not be added to follow-up invoices.');
+}
 
 $contractText = "§ 13 Schlussbestimmungen\nGerichtsstand ist - soweit gesetzlich zulässig - der Sitz des Auftraggebers.";
 $metadata = ',"builder_data":{"contractor_name":"Ioanni Gkogkas","services":["Hosting"]},"file":{"storage_path":"storage/media/contracts/generated/2026/08/contract.pdf"}}';

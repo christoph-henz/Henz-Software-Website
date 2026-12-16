@@ -26,6 +26,45 @@ final class ContractPdfService
 
         $pdfContent = $this->renderPdf($this->renderHtml($contractId, $title, $contractText, $builderData));
 
+        return $this->storePdfContent($contractId, $title, $pdfContent);
+    }
+
+    /**
+     * @param array<string, mixed> $template
+     * @param array<string, mixed> $version
+     * @param array<string, mixed> $values
+     * @return array{relative_path: string, mime_type: string, file_size: int, sha256: string, generated_at: string, original_filename: string, storage_path: string}
+     */
+    public function generateFromTemplateAndStore(
+        int $contractId,
+        array $template,
+        array $version,
+        array $values,
+        string $clientName = '',
+        string $clientAddress = '',
+        string $clientCompanyName = ''
+    ): array
+    {
+        $pdf = app(FormTemplatePdfService::class)->renderFilledTemplateVersionPdf(
+            $template,
+            $version,
+            $values,
+            $clientName,
+            $clientAddress,
+            $contractId,
+            $clientCompanyName
+        );
+
+        return $this->storePdfContent($contractId, (string) ($template['name'] ?? ''), (string) ($pdf['content'] ?? ''));
+    }
+
+    /** @return array{relative_path: string, mime_type: string, file_size: int, sha256: string, generated_at: string, original_filename: string, storage_path: string} */
+    private function storePdfContent(int $contractId, string $title, string $pdfContent): array
+    {
+        if ($contractId <= 0 || $pdfContent === '') {
+            throw new \RuntimeException('invalid_contract_pdf');
+        }
+
         $now = new DateTimeImmutable('now', new DateTimeZone('Europe/Berlin'));
         $relativeDirectory = $now->format('Y/m');
         $absoluteDirectory = base_path(self::STORAGE_PATH . '/' . $relativeDirectory);
@@ -133,13 +172,13 @@ final class ContractPdfService
             . '<div>Inhaber Christoph Henz, Sitz in</div>'
             . '<div>G&uuml;terberg 30a</div>'
             . '<div>63739 Aschaffenburg</div>'
-            . '<div class="party-right">&ndash; nachfolgend &bdquo;Auftraggeber&ldquo; &ndash;</div>'
+            . '<div class="party-right">&ndash; nachfolgend &bdquo;Auftragnehmer&ldquo; &ndash;</div>'
             . '</td>'
             . '<td>'
             . ($contractorName !== '' ? '<div class="party-name">' . $this->esc($contractorName) . '</div>' : '<div class="party-name">Auftragnehmer</div>')
             . ($contractorOwner !== '' ? '<div>' . $this->esc($contractorOwner) . ', Sitz in</div>' : '<div>Sitz in</div>')
             . ($contractorAddress !== '' ? '<div>' . $this->esc($contractorAddress) . '</div>' : '<div>-</div>')
-            . '<div class="party-right">&ndash; nachfolgend &bdquo;Auftragnehmer&ldquo; &ndash;</div>'
+            . '<div class="party-right">&ndash; nachfolgend &bdquo;Auftraggeber&ldquo; &ndash;</div>'
             . '</td>'
             . '</tr></table>'
             . '<div class="lead">wird folgender Vertrag geschlossen:</div>'

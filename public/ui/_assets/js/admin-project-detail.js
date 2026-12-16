@@ -271,6 +271,19 @@
     }
 
     function bindTestModalEvents(phaseId) {
+        var formRoot = document.getElementById('projectTestFormRoot');
+        if (formRoot) {
+            formRoot.addEventListener('change', function (event) {
+                var control = event.target && event.target.closest ? event.target.closest('[data-test-field]') : null;
+                if (!control || !state.activeTestModal || state.activeTestModal.phaseId !== phaseId) return;
+                var key = String(control.getAttribute('data-test-field') || '');
+                var isOptionalActivation = key.endsWith('__enabled') || String(control.getAttribute('data-test-type') || '') === 'boolean';
+                if (!isOptionalActivation && !fieldControlsVisibility(state.activeTestModal.schema, key)) return;
+                state.activeTestModal.payload = Object.assign({}, state.activeTestModal.payload, collectVisibleProjectValues());
+                formRoot.innerHTML = renderTestForm(state.activeTestModal.schema, state.activeTestModal.payload, state.activeTestModal.readOnly);
+            });
+        }
+
         var saveBtn = document.getElementById('projectTestSaveBtn');
         if (saveBtn) {
             saveBtn.addEventListener('click', function () {
@@ -313,7 +326,7 @@
                 letterhead = item;
                 return;
             }
-            if (type === 'section') {
+            if (type === 'section' || type === 'group') {
                 sections.push(renderSection(item, payload, readOnly));
                 return;
             }
@@ -340,25 +353,34 @@
     }
 
     function renderSection(section, payload, readOnly) {
+        if (!projectItemIsVisible(section, payload)) return '';
+        var sectionKey = String(section.field_key || '').trim();
+        var optional = !!section.optional && sectionKey !== '';
+        var enabled = !optional || (Object.prototype.hasOwnProperty.call(payload, sectionKey) ? !!payload[sectionKey] : !!section.enabled_by_default);
         var items = Array.isArray(section.items) ? section.items : [];
-        var fields = items.map(function (item) { return renderField(item, payload, readOnly); }).filter(Boolean);
-        if (fields.length === 0) return '';
+        var fields = enabled ? items.map(function (item) { return renderField(item, payload, readOnly); }).filter(Boolean) : [];
 
         return '' +
             '<section class="admin-project-test-section">' +
             (section.label ? '<h4 class="admin-project-test-section-title">' + esc(String(section.label)) + '</h4>' : '') +
             (section.description ? '<p class="admin-project-test-section-desc">' + esc(String(section.description)) + '</p>' : '') +
-            '<div class="admin-project-test-fields">' + fields.join('') + '</div>' +
+            (optional ? '<label class="admin-project-test-choice"><input type="checkbox" data-test-field="' + esc(sectionKey) + '" data-test-type="boolean" ' + (enabled ? 'checked ' : '') + (readOnly ? 'disabled ' : '') + '/><span>' + esc(String(section.label || 'Sektion')) + ' hinzufügen</span></label>' : '') +
+            '<div class="admin-project-test-fields"' + (enabled ? '' : ' hidden') + '>' + fields.join('') + '</div>' +
             '</section>';
     }
 
     function renderField(field, payload, readOnly) {
-        if (!field || typeof field !== 'object') return '';
+        if (!field || typeof field !== 'object' || !projectItemIsVisible(field, payload)) return '';
 
         var key = String(field.field_key || '').trim();
         var type = String(field.type || 'text').toLowerCase();
+        if (type === 'page_break') return '<div class="admin-project-test-section" style="border-top:2px dashed var(--border);border-bottom:2px dashed var(--border);text-align:center;padding:0.75rem;"><strong>Seitenumbruch</strong></div>';
         if (key === '' || type === 'section' || type === 'letterhead') return '';
 
+        var activationKey = key + '__enabled';
+        var optional = !!field.optional;
+        if (optional && !Object.prototype.hasOwnProperty.call(payload, activationKey)) payload[activationKey] = !!field.enabled_by_default;
+        var enabled = !optional || !!payload[activationKey];
         var label = String(field.label || key);
         var value = payload && Object.prototype.hasOwnProperty.call(payload, key) ? payload[key] : '';
         var requiredMark = field.required ? ' *' : '';
@@ -379,8 +401,8 @@
 
         return '' +
             '<div class="admin-project-test-field">' +
-            '  <label class="admin-users-label">' + esc(label) + requiredMark + '</label>' +
-            '  ' + control +
+            (optional ? '<div><strong>' + esc(String(field.toggle_label || label)) + '</strong><label class="admin-project-test-choice"><input type="checkbox" data-test-field="' + esc(activationKey) + '" data-test-type="boolean" ' + (enabled ? 'checked ' : '') + (readOnly ? 'disabled ' : '') + '/><span>' + esc(String(field.toggle_label || label)) + '</span></label></div>' : '') +
+            (enabled ? '  <label class="admin-users-label">' + esc(label) + requiredMark + '</label>  ' + control : '') +
             '  <div class="admin-project-test-error" data-test-error="' + esc(key) + '"></div>' +
             '</div>';
     }
@@ -413,10 +435,15 @@
         var errors = {};
 
         fields.forEach(function (field) {
+            var payloadContext = state.activeTestModal && state.activeTestModal.payload || {};
+            if (!projectConditionsSatisfied(field.conditions, payloadContext)) return;
             var key = field.field_key;
+            if (field.type !== 'boolean' && field.optional && !payloadContext[key + '__enabled']) return;
             var value = readFieldValue(key, field.type);
 
-            if (field.type === 'checkbox_multiple') {
+            if (field.type === 'boolean') {
+                payload[key] = !!value;
+            } else if (field.type === 'checkbox_multiple') {
                 if (Array.isArray(value) && value.length > 0) payload[key] = value;
             } else if (field.type === 'number') {
                 if (String(value).trim() !== '') {
@@ -435,7 +462,7 @@
                 payload[key] = String(value).trim();
             }
 
-            if (field.required) {
+            if (field.required && projectConditionsSatisfied(field.conditions, payload)) {
                 var hasValue = Object.prototype.hasOwnProperty.call(payload, key);
                 if (!hasValue || isEmptyValue(payload[key])) {
                     errors[key] = 'Pflichtfeld ist erforderlich.';
@@ -538,33 +565,93 @@
         return '<div class="admin-project-detail-table-wrap"><table class="admin-users-table"><thead><tr><th>Datei</th><th>Groesse</th><th>Hochgeladen</th><th>Aktion</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
     }
 
-    function flattenSchemaFields(schema) {
+    function flattenSchemaFields(schema, inheritedConditions) {
         var out = [];
+        var parents = Array.isArray(inheritedConditions) ? inheritedConditions : [];
         if (!Array.isArray(schema)) return out;
 
         schema.forEach(function (item) {
             if (!item || typeof item !== 'object') return;
             var type = String(item.type || '').toLowerCase();
             if (type === 'letterhead') return;
-            if (type === 'section') {
-                var nested = flattenSchemaFields(Array.isArray(item.items) ? item.items : []);
-                nested.forEach(function (n) { out.push(n); });
+            var conditions = parents.concat(projectVisibilityConditions(item));
+            if (type === 'section' || type === 'group') {
+                var sectionKey = String(item.field_key || '').trim();
+                if (item.optional && sectionKey !== '') {
+                    out.push({ field_key: sectionKey, type: 'boolean', required: false, conditions: conditions });
+                    conditions = conditions.concat([{ field_key: sectionKey, operator: 'checked', default: !!item.enabled_by_default }]);
+                }
+                flattenSchemaFields(Array.isArray(item.items) ? item.items : [], conditions).forEach(function (n) { out.push(n); });
                 return;
             }
-            if (String(item.field_key || '').trim() === '') return;
-            out.push({
-                field_key: String(item.field_key),
-                type: type,
-                required: !!item.required,
-            });
+            if (String(item.field_key || '').trim() === '' || type === 'page_break') return;
+            out.push({ field_key: String(item.field_key), type: type, required: !!item.required, optional: !!item.optional, conditions: conditions });
         });
 
         return out;
     }
 
+    function projectVisibilityConditions(item) {
+        var key = String(item && item.visibility_field_key || '').trim();
+        return key === '' ? [] : [{ field_key: key, operator: item.visibility_operator || 'equals', value: item.visibility_value || '' }];
+    }
+
+    function projectItemIsVisible(item, values) {
+        return projectConditionsSatisfied(projectVisibilityConditions(item), values);
+    }
+
+    function projectConditionsSatisfied(conditions, values) {
+        var source = values && typeof values === 'object' ? values : {};
+        return (Array.isArray(conditions) ? conditions : []).every(function (rule) {
+            var operator = String(rule.operator || 'equals').toLowerCase();
+            var key = String(rule.field_key || '');
+            if ((operator === 'optional_enabled' || operator === 'optional_disabled') && !key.endsWith('__enabled')) key += '__enabled';
+            var hasValue = Object.prototype.hasOwnProperty.call(source, key);
+            var value = hasValue ? source[key] : undefined;
+            if (!hasValue && Object.prototype.hasOwnProperty.call(rule, 'default')) {
+                value = !!rule.default;
+                hasValue = true;
+            }
+            var entries = Array.isArray(value) ? value.map(String) : [String(value == null ? '' : value)];
+            var expected = String(rule.value == null ? '' : rule.value);
+            var nonEmpty = entries.some(function (entry) { return String(entry).trim() !== ''; });
+            var checked = hasValue && (Array.isArray(value) ? nonEmpty : !!value && ['0', 'false', 'no', 'off', ''].indexOf(entries[0].toLowerCase()) < 0);
+            if (operator === 'checked' || operator === 'optional_enabled') return checked;
+            if (operator === 'unchecked' || operator === 'optional_disabled') return !checked;
+            if (operator === 'not_empty') return nonEmpty;
+            if (operator === 'empty') return !nonEmpty;
+            if (operator === 'contains') return entries.some(function (entry) { return entry.indexOf(expected) >= 0; });
+            if (operator === 'not_equals') return entries.indexOf(expected) < 0;
+            return entries.indexOf(expected) >= 0;
+        });
+    }
+
+    function fieldControlsVisibility(schema, fieldKey) {
+        return (Array.isArray(schema) ? schema : []).some(function (item) {
+            if (!item || typeof item !== 'object') return false;
+            if (String(item.visibility_field_key || '') === String(fieldKey)) return true;
+            if (item.optional && String(item.field_key || '') === String(fieldKey)) return true;
+            return fieldControlsVisibility(item.items, fieldKey);
+        });
+    }
+
+    function collectVisibleProjectValues() {
+        var payload = {};
+        flattenSchemaFields(state.activeTestModal ? state.activeTestModal.schema : []).forEach(function (field) {
+            var nodes = document.querySelectorAll('[data-test-field="' + cssEscape(field.field_key) + '"]');
+            if (!nodes || nodes.length === 0) return;
+            payload[field.field_key] = readFieldValue(field.field_key, field.type);
+        });
+        return payload;
+    }
+
     function readFieldValue(fieldKey, type) {
         var nodes = document.querySelectorAll('[data-test-field="' + cssEscape(fieldKey) + '"]');
         if (!nodes || nodes.length === 0) return '';
+
+        if (type === 'boolean') {
+            return !!(nodes[0] && nodes[0].checked);
+        }
 
         if (type === 'checkbox_multiple') {
             var values = [];

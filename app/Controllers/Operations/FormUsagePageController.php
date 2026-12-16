@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Controllers\Operations;
 
+use App\Core\Database\Database;
 use App\Core\Http\Request;
 use App\Core\Http\Response;
 use App\Core\Security\CsrfTokenManager;
@@ -56,6 +57,7 @@ final class FormUsagePageController
             'templates' => $templates,
             'pdf_url' => '/form-use/pdf',
             'csrf_token' => app(CsrfTokenManager::class)->token(),
+            'payment_settings' => $this->loadPaymentSettings(),
         ];
         ob_start();
         require base_path('public/ui/_templates/operations/form-usage-page.php');
@@ -109,6 +111,23 @@ final class FormUsagePageController
             'Content-Length' => (string) strlen((string) $pdf['content']),
             'Cache-Control' => 'private, no-store',
         ]);
+    }
+
+    /** @return array<string, string> */
+    private function loadPaymentSettings(): array
+    {
+        try {
+            $pdo = app(Database::class)->connection();
+            $stmt = $pdo->prepare("SELECT `key`, `value` FROM settings WHERE `key` IN ('bank_data_name', 'bank_data_iban', 'bank_data_bic')");
+            $stmt->execute();
+            $settings = [];
+            foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+                $settings[(string) ($row['key'] ?? '')] = trim((string) ($row['value'] ?? ''));
+            }
+            return $settings;
+        } catch (\Throwable) {
+            return [];
+        }
     }
 
     /** @param array<int, mixed> $schema @return array<int, mixed> */

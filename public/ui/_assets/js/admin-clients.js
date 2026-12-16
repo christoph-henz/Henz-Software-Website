@@ -62,6 +62,8 @@
         formDraft: {},
         formErrors: {},
         formTouched: {},
+        contractTemplateId: null,
+        contractTemplateValues: {},
     };
 
     hydrateFromUrl();
@@ -340,6 +342,7 @@
             '<section class="admin-clients-card">' +
             '  <h3 class="admin-clients-card-title">Klienteninformationen</h3>' +
             '  <div class="admin-clients-detail-grid">' +
+            detailField('Unternehmen', '<input id="clientCompanyName" class="admin-clients-input" type="text" value="' + escapeHtml(c.company_name || '') + '" ' + (canManage ? '' : 'disabled') + ' />') +
             detailField('Name', '<input id="clientName" class="admin-clients-input" type="text" value="' + escapeHtml(c.name) + '" ' + (canManage ? '' : 'disabled') + ' />') +
             detailField('E-Mail', '<input id="clientEmail" class="admin-clients-input" type="email" value="' + escapeHtml(c.email || '') + '" ' + (canManage ? '' : 'disabled') + ' />') +
             detailField('Telefon', '<input id="clientPhone" class="admin-clients-input" type="text" value="' + escapeHtml(c.phone || '') + '" ' + (canManage ? '' : 'disabled') + ' />') +
@@ -658,7 +661,7 @@
             var metaBadges = '' +
                 metaPill('Projekt', projectName) +
                 metaPill('Laufzeit', dateRange) +
-                metaPill('Typ', contractType === 'upload' ? 'Upload' : 'Baukasten') +
+                metaPill('Typ', contractType === 'upload' ? 'Upload' : (contractType === 'template' ? 'Vorlage' : 'Baukasten')) +
                 metaPill('Status', isActive ? 'Aktiv' : 'Inaktiv');
 
             var actionButtons = '';
@@ -709,7 +712,7 @@
                 letterhead = item;
                 continue;
             }
-            if (type === 'section') {
+            if (type === 'section' || type === 'group') {
                 bodyParts.push(renderTemplateSection(item));
                 continue;
             }
@@ -742,59 +745,193 @@
     }
 
     function renderTemplateSection(section) {
+        if (!schemaItemIsVisible(section, state.formDraft)) return '';
+        var sectionKey = trim(String(section.field_key || ''));
+        var optional = !!section.optional && sectionKey !== '';
+        if (optional && !Object.prototype.hasOwnProperty.call(state.formDraft, sectionKey)) {
+            state.formDraft[sectionKey] = !!section.enabled_by_default;
+        }
+        var enabled = !optional || !!state.formDraft[sectionKey];
         var items = Array.isArray(section.items) ? section.items : [];
-        var fieldsHtml = items.map(renderTemplateField).join('');
-        if (fieldsHtml === '') return '';
+        var pageBreaks = items.filter(function (item) {
+            return String(item && item.type || '').toLowerCase() === 'page_break';
+        });
+        var contentItems = items.filter(function (item) {
+            return String(item && item.type || '').toLowerCase() !== 'page_break';
+        });
+        var contentSection = { items: contentItems };
+        var hasInline = sectionContainsInlineFlow(contentSection);
+        var fieldsHtml = enabled ? contentItems.map(function (item) {
+            return renderTemplateSchemaItem(item, hasInline && String(item.type || '').toLowerCase() === 'static_text');
+        }).join('') : '';
 
         return '' +
             '<section class="admin-clients-template-section">' +
             (section.label ? '<h4 class="admin-clients-template-section-title">' + escapeHtml(String(section.label)) + '</h4>' : '') +
             (section.description ? '<p class="admin-clients-template-section-desc">' + escapeHtml(String(section.description)) + '</p>' : '') +
-            '<div class="admin-clients-template-fields">' + fieldsHtml + '</div>' +
+            (optional ? '<label class="admin-clients-choice-row"><input type="checkbox" data-form-field="' + escapeHtml(sectionKey) + '" data-field-type="boolean" ' + (enabled ? 'checked' : '') + ' /><span>' + escapeHtml(String(section.label || 'Sektion')) + ' hinzufügen</span></label>' : '') +
+            '<div class="admin-clients-template-fields" data-template-flow="' + (hasInline ? 'inline' : 'block') + '"' + (enabled ? '' : ' hidden') + '>' + fieldsHtml + '</div>' +
+            '</section>' +
+            (enabled ? pageBreaks.map(function (item) { return renderTemplateSchemaItem(item, false); }).join('') : '');
+    }
+
+    function renderTemplateSchemaItem(field, forceInline) {
+        if (!field || typeof field !== 'object' || !schemaItemIsVisible(field, state.formDraft)) return '';
+        var type = String(field.type || '').toLowerCase();
+        if (type === 'section' || type === 'group') return renderTemplateSection(field);
+        if (type === 'repeater') return renderTemplateRepeater(field);
+        if (type === 'payment_data') return renderPaymentDataBlock();
+        if (type === 'static_text') {
+            var staticKey = trim(String(field.field_key || ''));
+            var staticActivationKey = staticKey + '__enabled';
+            if (field.optional && !Object.prototype.hasOwnProperty.call(state.formDraft, staticActivationKey)) state.formDraft[staticActivationKey] = !!field.enabled_by_default;
+            var staticEnabled = !field.optional || !!state.formDraft[staticActivationKey];
+            var staticToggleLabel = trim(String(field.toggle_label || field.content || field.label || 'Inhalt'));
+            var staticToggle = field.optional ? '<div class="admin-clients-optional-control"><strong>' + escapeHtml(staticToggleLabel) + '</strong><label class="admin-clients-choice-row"><input type="checkbox" data-form-field="' + escapeHtml(staticActivationKey) + '" data-form-path="' + escapeHtml(JSON.stringify([staticActivationKey])) + '" data-field-type="boolean" ' + (staticEnabled ? 'checked' : '') + ' /><span>' + escapeHtml(staticToggleLabel) + '</span></label></div>' : '';
+            var staticInline = !!forceInline || String(field.flow || 'block') === 'inline';
+            var staticWidth = Math.max(5, Math.min(100, parseInt(String(field.inline_width || 25), 10) || 25));
+            var alignment = ['left', 'center', 'right'].indexOf(String(field.alignment || 'left')) >= 0 ? String(field.alignment || 'left') : 'left';
+            var staticStyle = 'text-align:' + alignment + ';' + (staticInline ? (forceInline ? 'display:inline;margin:0;' : 'display:inline-block;width:' + staticWidth + '%;') + 'vertical-align:baseline;' : '');
+            var tag = staticInline ? 'span' : 'div';
+            return staticToggle + (staticEnabled ? '<' + tag + ' class="admin-clients-template-field admin-clients-field--full" style="' + staticStyle + '"><span class="admin-clients-template-section-desc" style="margin:0;">' +
+                escapeHtml(interpolateContractTemplateText(String(field.content || field.label || ''), state.formDraft)).replace(/\n/g, staticInline ? ' ' : '<br>') +
+                '</span></' + tag + '>' : '');
+        }
+        return renderTemplateField(field, forceInline);
+    }
+
+    function renderPaymentDataBlock() {
+        var settings = cfg.payment_settings && typeof cfg.payment_settings === 'object' ? cfg.payment_settings : {};
+        var accountName = trim(String(settings.bank_data_name || ''));
+        var iban = trim(String(settings.bank_data_iban || ''));
+        var bic = trim(String(settings.bank_data_bic || ''));
+        if (accountName === '' && iban === '' && bic === '') return '';
+        return '<section class="admin-clients-template-payment-data">' +
+            '<strong>Zahlungsdaten:</strong>' +
+            (accountName !== '' ? '<div>' + escapeHtml(accountName) + '</div>' : '') +
+            (iban !== '' ? '<div>IBAN: ' + escapeHtml(iban) + '</div>' : '') +
+            (bic !== '' ? '<div>BIC: ' + escapeHtml(bic) + '</div>' : '') +
             '</section>';
     }
 
-    function renderTemplateField(field) {
+    function setObjectPath(target, path, value) {
+        if (!target || typeof target !== 'object' || !Array.isArray(path) || path.length === 0) return;
+        var current = target;
+        for (var i = 0; i < path.length - 1; i += 1) {
+            var part = path[i];
+            var next = path[i + 1];
+            if (!current[part] || typeof current[part] !== 'object') current[part] = typeof next === 'number' ? [] : {};
+            current = current[part];
+        }
+        current[path[path.length - 1]] = value;
+    }
+
+    function sectionContainsInlineFlow(section) {
+        return Array.isArray(section.items) && section.items.some(function (item) {
+            if (!item || typeof item !== 'object') return false;
+            if (String(item.flow || 'block') === 'inline') return true;
+            return (item.type === 'section' || item.type === 'group') && sectionContainsInlineFlow(item);
+        });
+    }
+
+    function renderTemplateRepeater(field) {
+        var fieldKey = trim(String(field.field_key || ''));
+        if (fieldKey === '') return '';
+        var activationKey = fieldKey + '__enabled';
+        if (field.optional && !Object.prototype.hasOwnProperty.call(state.formDraft, activationKey)) state.formDraft[activationKey] = !!field.enabled_by_default;
+        var enabled = !field.optional || !!state.formDraft[activationKey];
+        var rows = Array.isArray(state.formDraft[fieldKey]) ? state.formDraft[fieldKey] : cloneTemplateDefaultItems(field.default_items);
+        var minItems = Math.max(0, parseInt(String(field.min_items || 0), 10) || 0);
+        while (rows.length < minItems) rows.push({});
+        state.formDraft[fieldKey] = rows;
+        var itemLabel = trim(String(field.item_label || 'Eintrag')) || 'Eintrag';
+        var bulletList = String(field.list_style || 'cards') === 'bullets';
+        var hideItemLabels = !!field.hide_item_labels;
+        var body = rows.map(function (row, index) {
+            var fields = (Array.isArray(field.items) ? field.items : []).map(function (child) {
+                var childDefinition = Object.assign({}, child);
+                if (!Object.prototype.hasOwnProperty.call(childDefinition, 'bold')) childDefinition.bold = field.bold !== false;
+                if (!Object.prototype.hasOwnProperty.call(childDefinition, 'underline')) childDefinition.underline = !!field.underline;
+                return renderTemplateField(childDefinition, false, row, [fieldKey, index]);
+            }).join('');
+            var dragHandle = '<button type="button" class="admin-clients-repeater-drag-handle" draggable="true" data-template-repeater-drag="' + escapeHtml(fieldKey) + '" data-template-row-index="' + index + '" aria-label="Eintrag verschieben" title="Eintrag verschieben">&#8942;&#8942;</button>';
+            var remove = '<button type="button" class="admin-clients-page-btn" data-template-repeater-remove="' + escapeHtml(fieldKey) + '" data-template-row-index="' + index + '">Entfernen</button>';
+            var rowAttributes = ' data-template-repeater-row="' + escapeHtml(fieldKey) + '" data-template-row-index="' + index + '"';
+            if (bulletList) return '<li' + rowAttributes + ' style="color:inherit;">' + dragHandle + (!hideItemLabels ? '<strong>' + escapeHtml(itemLabel + ' ' + (index + 1)) + ': </strong>' : '') + fields + ' ' + remove + '</li>';
+            return '<div class="admin-clients-template-section"' + rowAttributes + '>' + '<div class="admin-clients-inline-actions">' + dragHandle + (!hideItemLabels ? '<strong>' + escapeHtml(itemLabel + ' ' + (index + 1)) + '</strong>' : '') + remove + '</div>' + fields + '</div>';
+        }).join('');
+        var toggleLabel = trim(String(field.toggle_label || field.label || 'Liste'));
+        var activation = field.optional ? '<div class="admin-clients-optional-control"><strong>' + escapeHtml(toggleLabel) + '</strong><label class="admin-clients-choice-row"><input type="checkbox" data-form-field="' + escapeHtml(activationKey) + '" data-form-path="' + escapeHtml(JSON.stringify([activationKey])) + '" data-field-type="boolean" ' + (enabled ? 'checked' : '') + ' /><span>' + escapeHtml(toggleLabel) + '</span></label></div>' : '';
+        return activation + '<section class="admin-clients-template-section admin-clients-template-repeater' + (bulletList ? ' is-bullets' : '') + '"' + (enabled ? '' : ' hidden') + '>' +
+            '<div class="admin-clients-inline-actions"><strong>' + escapeHtml(String(field.label || 'Liste')) + '</strong><button type="button" class="admin-clients-page-btn" data-template-repeater-add="' + escapeHtml(fieldKey) + '">Hinzufügen</button></div>' +
+            (bulletList ? '<ul style="margin:0;padding-left:1.4rem;">' + body + '</ul>' : body) + '</section>';
+    }
+
+    function renderTemplateField(field, forceInline, nestedSource, nestedPath) {
+        var valueSource = nestedSource && typeof nestedSource === 'object' ? nestedSource : state.formDraft;
+        if (!schemaItemIsVisible(field, valueSource)) return '';
         var fieldKey = String(field.field_key || '').trim();
         var fieldType = String(field.type || 'text').toLowerCase();
+        if (fieldType === 'page_break') return '<div class="admin-clients-template-page-break" data-template-page-break style="border-top:2px dashed var(--border);border-bottom:2px dashed var(--border);padding:0.75rem;text-align:center;"><strong>Seitenumbruch</strong></div>';
         if (fieldKey === '') return '';
 
         var required = !!field.required;
         var label = escapeHtml(String(field.label || fieldKey));
         var help = trim(field.help_text || '');
         var widthClass = field.width === 'half' ? ' admin-clients-template-field--half' : '';
-        var value = state.formDraft[fieldKey];
-        var touched = !!state.formTouched[fieldKey];
-        var error = touched && state.formErrors[fieldKey] ? String(state.formErrors[fieldKey]) : '';
+        if (!Object.prototype.hasOwnProperty.call(valueSource, fieldKey) && inArray(fieldType, ['text', 'textarea', 'number'])) {
+            valueSource[fieldKey] = fieldType === 'number'
+                ? (field.default_value === '' || field.default_value === undefined || field.default_value === null ? '' : String(field.default_value))
+                : String(field.default_value || '');
+        }
+        var value = valueSource[fieldKey];
+        var fullPath = Array.isArray(nestedPath) ? nestedPath.concat([fieldKey]) : [fieldKey];
+        var activationKey = fieldKey + '__enabled';
+        var activationPath = Array.isArray(nestedPath) ? nestedPath.concat([activationKey]) : [activationKey];
+        if (field.optional && !Object.prototype.hasOwnProperty.call(valueSource, activationKey)) {
+            setObjectPath(valueSource, [activationKey], !!field.enabled_by_default);
+        }
+        var fieldEnabled = !field.optional || !!valueSource[activationKey];
+        var dataKey = fullPath.join('.');
+        var pathAttribute = ' data-form-path="' + escapeHtml(JSON.stringify(fullPath)) + '"';
+        var touched = !!state.formTouched[dataKey];
+        var error = touched && state.formErrors[dataKey] ? String(state.formErrors[dataKey]) : '';
         var invalidClass = error ? ' is-invalid' : '';
 
         var control = '';
         if (fieldType === 'textarea') {
-            control = '<textarea class="admin-clients-textarea' + invalidClass + '" id="field_' + escapeHtml(fieldKey) + '" data-form-field="' + escapeHtml(fieldKey) + '" data-field-type="textarea" placeholder="' + escapeHtml(String(field.placeholder || '')) + '">' + escapeHtml(String(value || '')) + '</textarea>';
+            control = '<textarea class="admin-clients-textarea' + invalidClass + '" id="field_' + escapeHtml(dataKey) + '" data-form-field="' + escapeHtml(fieldKey) + '"' + pathAttribute + ' data-field-type="textarea" placeholder="' + escapeHtml(String(field.placeholder || '')) + '">' + escapeHtml(String(value || '')) + '</textarea>';
         } else if (fieldType === 'number') {
-            control = '<input class="admin-clients-input' + invalidClass + '" id="field_' + escapeHtml(fieldKey) + '" data-form-field="' + escapeHtml(fieldKey) + '" data-field-type="number" type="text" inputmode="decimal" placeholder="' + escapeHtml(String(field.placeholder || '')) + '" value="' + escapeHtml(value !== undefined && value !== null ? String(value) : '') + '" />';
+            control = '<input class="admin-clients-input' + invalidClass + '" id="field_' + escapeHtml(dataKey) + '" data-form-field="' + escapeHtml(fieldKey) + '"' + pathAttribute + ' data-field-type="number" type="text" inputmode="decimal" placeholder="' + escapeHtml(String(field.placeholder || '')) + '" value="' + escapeHtml(value !== undefined && value !== null ? String(value).replace('.', ',') : '') + '" />';
         } else if (fieldType === 'date') {
-            control = '<input class="admin-clients-input' + invalidClass + '" id="field_' + escapeHtml(fieldKey) + '" data-form-field="' + escapeHtml(fieldKey) + '" data-field-type="date" type="date" value="' + escapeHtml(toDateInputValue(value)) + '" />';
+            control = '<input class="admin-clients-input' + invalidClass + '" id="field_' + escapeHtml(dataKey) + '" data-form-field="' + escapeHtml(fieldKey) + '"' + pathAttribute + ' data-field-type="date" type="date" value="' + escapeHtml(toDateInputValue(value)) + '" />';
         } else if (fieldType === 'radio') {
-            control = renderOptionGroup(field, fieldKey, 'radio', value, invalidClass);
+            control = renderOptionGroup(field, fieldKey, 'radio', value, invalidClass, fullPath);
         } else if (fieldType === 'checkbox_single') {
-            control = renderOptionGroup(field, fieldKey, 'checkbox_single', value, invalidClass);
+            control = renderOptionGroup(field, fieldKey, 'checkbox_single', value, invalidClass, fullPath);
         } else if (fieldType === 'checkbox_multiple') {
-            control = renderOptionGroup(field, fieldKey, 'checkbox_multiple', value, invalidClass);
+            control = renderOptionGroup(field, fieldKey, 'checkbox_multiple', value, invalidClass, fullPath);
         } else {
-            control = '<input class="admin-clients-input' + invalidClass + '" id="field_' + escapeHtml(fieldKey) + '" data-form-field="' + escapeHtml(fieldKey) + '" data-field-type="text" type="text" placeholder="' + escapeHtml(String(field.placeholder || '')) + '" value="' + escapeHtml(value !== undefined && value !== null ? String(value) : '') + '" />';
+            control = '<input class="admin-clients-input' + invalidClass + '" id="field_' + escapeHtml(dataKey) + '" data-form-field="' + escapeHtml(fieldKey) + '"' + pathAttribute + ' data-field-type="text" type="text" placeholder="' + escapeHtml(String(field.placeholder || '')) + '" value="' + escapeHtml(value !== undefined && value !== null ? String(value) : '') + '" />';
         }
 
+        var inline = !!forceInline || String(field.flow || 'block') === 'inline';
+        var alignment = ['left', 'center', 'right'].indexOf(String(field.alignment || 'left')) >= 0 ? String(field.alignment || 'left') : 'left';
+        var fieldStyle = 'text-align:' + alignment + ';' + (['text', 'textarea', 'number', 'date'].indexOf(fieldType) >= 0 && field.bold !== false ? 'font-weight:700;' : '') + (['text', 'textarea', 'number', 'date'].indexOf(fieldType) >= 0 && field.underline ? 'text-decoration:underline;' : '') + (inline ? 'display:inline;margin:0;line-height:inherit;vertical-align:baseline;' : '');
+        if (inline) control = control.replace('class="admin-clients-input', 'class="admin-clients-input admin-clients-input--template-inline');
+        var toggleLabel = trim(String(field.toggle_label || field.label || fieldKey || 'Optionales Element'));
+        var optionalToggle = field.optional ? '<div class="admin-clients-optional-control"><strong>' + escapeHtml(toggleLabel) + '</strong><label class="admin-clients-choice-row"><input type="checkbox" data-form-field="' + escapeHtml(activationKey) + '" data-form-path="' + escapeHtml(JSON.stringify(activationPath)) + '" data-field-type="boolean" ' + (fieldEnabled ? 'checked' : '') + ' /><span>' + escapeHtml(toggleLabel) + '</span></label></div>' : '';
         return '' +
-            '<div class="admin-clients-template-field' + widthClass + '">' +
-            '  <label class="admin-clients-label" for="field_' + escapeHtml(fieldKey) + '">' + label + (required ? ' *' : '') + '</label>' +
-            '  <div class="admin-clients-template-control">' + control + '</div>' +
+            '<div class="admin-clients-template-field' + widthClass + '" style="' + fieldStyle + '">' + optionalToggle +
+            (!fieldEnabled ? '' : ((!field.hide_label && trim(String(field.label || '')) !== '' ? '  <label class="admin-clients-label" for="field_' + escapeHtml(dataKey) + '">' + label + (required ? ' *' : '') + '</label>' : '') +
+            (inline ? control : '  <div class="admin-clients-template-control">' + control + '</div>') +
             (help ? '  <div class="admin-clients-help">' + escapeHtml(help) + '</div>' : '') +
-            '  <div class="admin-clients-field-error" data-field-error="' + escapeHtml(fieldKey) + '">' + (error ? escapeHtml(error) : '') + '</div>' +
+            '  <div class="admin-clients-field-error" data-field-error="' + escapeHtml(dataKey) + '">' + (error ? escapeHtml(error) : '') + '</div>')) +
             '</div>';
     }
 
-    function renderOptionGroup(field, fieldKey, type, value, invalidClass) {
+    function renderOptionGroup(field, fieldKey, type, value, invalidClass, fullPath) {
+        var pathAttribute = Array.isArray(fullPath) ? ' data-form-path="' + escapeHtml(JSON.stringify(fullPath)) + '"' : '';
         var options = Array.isArray(field.options) ? field.options : [];
         if (options.length === 0) {
             options = type === 'checkbox_single' ? ['Ja, bestätigen'] : ['Option 1'];
@@ -821,7 +958,7 @@
 
             return '' +
                 '<label class="admin-clients-choice-row">' +
-                '  <input type="' + inputType + '" name="' + escapeHtml(name) + '" value="' + escapeHtml(optionText) + '" data-form-field="' + escapeHtml(fieldKey) + '" data-field-type="' + escapeHtml(type) + '" ' + (checked ? 'checked' : '') + ' />' +
+                '  <input type="' + inputType + '" name="' + escapeHtml(name) + '" value="' + escapeHtml(optionText) + '" data-form-field="' + escapeHtml(fieldKey) + '"' + pathAttribute + ' data-field-type="' + escapeHtml(type) + '" ' + (checked ? 'checked' : '') + ' />' +
                 '  <span>' + escapeHtml(optionText) + '</span>' +
                 '</label>';
         }).join('') + '</div>';
@@ -1029,6 +1166,26 @@
             el.addEventListener(eventName, function () { handleTemplateFieldInput(el, false); });
             el.addEventListener('blur', function () { handleTemplateFieldInput(el, true); });
         });
+        root.querySelectorAll('[data-template-repeater-add]').forEach(function (button) {
+            button.addEventListener('click', function () {
+                var key = String(button.getAttribute('data-template-repeater-add') || '');
+                var rows = Array.isArray(state.formDraft[key]) ? state.formDraft[key] : [];
+                rows.push({});
+                state.formDraft[key] = rows;
+                render();
+            });
+        });
+        root.querySelectorAll('[data-template-repeater-remove]').forEach(function (button) {
+            button.addEventListener('click', function () {
+                var key = String(button.getAttribute('data-template-repeater-remove') || '');
+                var index = parseInt(String(button.getAttribute('data-template-row-index') || ''), 10);
+                var rows = Array.isArray(state.formDraft[key]) ? state.formDraft[key] : [];
+                if (Number.isInteger(index) && rows[index]) rows.splice(index, 1);
+                state.formDraft[key] = rows;
+                render();
+            });
+        });
+        bindTemplateRepeaterDragAndDrop();
 
         root.querySelectorAll('[data-open-record]').forEach(function (btn) {
             btn.addEventListener('click', function () {
@@ -1064,6 +1221,47 @@
                 var ticketId = parsePositiveInt(btn.getAttribute('data-edit-ticket'), 0);
                 if (ticketId <= 0) return;
                 openTicketEditModal(ticketId);
+            });
+        });
+    }
+
+    function bindTemplateRepeaterDragAndDrop() {
+        root.querySelectorAll('[data-template-repeater-drag]').forEach(function (handle) {
+            handle.addEventListener('dragstart', function (event) {
+                if (!event.dataTransfer) return;
+                event.dataTransfer.effectAllowed = 'move';
+                event.dataTransfer.setData('text/plain', JSON.stringify({
+                    key: String(handle.getAttribute('data-template-repeater-drag') || ''),
+                    index: parseInt(String(handle.getAttribute('data-template-row-index') || ''), 10),
+                }));
+                var row = handle.closest('[data-template-repeater-row]');
+                if (row) row.classList.add('is-dragging');
+            });
+            handle.addEventListener('dragend', function () {
+                var row = handle.closest('[data-template-repeater-row]');
+                if (row) row.classList.remove('is-dragging');
+            });
+        });
+        root.querySelectorAll('[data-template-repeater-row]').forEach(function (row) {
+            row.addEventListener('dragover', function (event) {
+                event.preventDefault();
+                if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+            });
+            row.addEventListener('drop', function (event) {
+                event.preventDefault();
+                if (!event.dataTransfer) return;
+                var source = null;
+                try {
+                    source = JSON.parse(event.dataTransfer.getData('text/plain') || '{}');
+                } catch (_error) {
+                    return;
+                }
+                var key = String(row.getAttribute('data-template-repeater-row') || '');
+                if (!source || source.key !== key) return;
+                var rows = Array.isArray(state.formDraft[key]) ? state.formDraft[key] : [];
+                moveArrayItem(rows, Number(source.index), parseInt(String(row.getAttribute('data-template-row-index') || ''), 10));
+                state.formDraft[key] = rows;
+                render();
             });
         });
     }
@@ -2126,17 +2324,32 @@
 
     function handleTemplateFieldInput(element, touch) {
         var fieldKey = String(element.getAttribute('data-form-field') || '');
+        var fieldPathRaw = String(element.getAttribute('data-form-path') || '');
         if (fieldKey === '') return;
+
+        var fieldType = String(element.getAttribute('data-field-type') || '');
+        var path = fieldPathRaw === '' ? [fieldKey] : decodeContractPath(fieldPathRaw);
+        if (fieldType === 'boolean' || fieldKey.endsWith('__enabled')) {
+            setObjectPath(state.formDraft, path, !!element.checked);
+            state.formErrors = validateTemplatePayload(currentTemplateSchema(), state.formDraft, false).errors;
+            render();
+            return;
+        }
 
         var field = findFieldDefinition(fieldKey);
         if (!field) return;
 
-        state.formDraft[fieldKey] = readFieldValue(fieldKey, field.type);
-        if (touch) state.formTouched[fieldKey] = true;
+        setObjectPath(state.formDraft, path, readFieldValue(fieldKey, field.type, element.getAttribute('data-form-path')));
+        var validationKey = path.join('.');
+        if (touch) state.formTouched[validationKey] = true;
 
         var validation = validateTemplatePayload(currentTemplateSchema(), state.formDraft, false);
         state.formErrors = validation.errors;
-        renderFieldValidation(fieldKey);
+        if (schemaFieldControlsVisibility(fieldKey)) {
+            render();
+            return;
+        }
+        renderFieldValidation(validationKey);
     }
 
     function renderFieldValidation(fieldKey) {
@@ -2654,61 +2867,444 @@
             notify('warning', 'Es sind keine aktiven Projekte für diesen Client vorhanden.');
             return;
         }
+        if (!Array.isArray(state.templates) || state.templates.length === 0) {
+            notify('warning', 'Es ist noch keine aktive und veröffentlichte Vertragsvorlage vorhanden.');
+            return;
+        }
 
-        var today = new Date().toISOString().slice(0, 10);
-        var oneYearLater = new Date(Date.now() + (365 * 24 * 60 * 60 * 1000)).toISOString().slice(0, 10);
-        var clientName = trim(String(state.selectedClient && state.selectedClient.name ? state.selectedClient.name : ''));
-        var clientAddress = trim(String(state.selectedClient && state.selectedClient.address ? state.selectedClient.address : ''));
-
+        state.contractTemplateId = state.templates[0].id;
+        state.contractTemplateValues = {};
+        var templateOptions = state.templates.map(function (template) {
+            return '<option value="' + Number(template.id) + '">' + escapeHtml(template.name) + '</option>';
+        }).join('');
         var body = '' +
-            '<section class="admin-clients-attachments" data-contract-builder>' +
-            '  <p class="admin-clients-help">Vertrag per Baukasten erzeugen und direkt in der Klientenakte speichern.</p>' +
+            '<section class="admin-clients-attachments" data-contract-template-builder>' +
+            '  <p class="admin-clients-help">Wähle eine veröffentlichte Formularvorlage und fülle ihre strukturierten Vertragsfelder aus.</p>' +
             '  <div class="admin-clients-form-grid">' +
             '    <div><label class="admin-clients-label" for="contractProjectId">Projekt</label><select id="contractProjectId" class="admin-clients-input">' + projectOptions + '</select></div>' +
-            '    <div><label class="admin-clients-label" for="contractTitle">Vertragstitel</label><input id="contractTitle" class="admin-clients-input" type="text" value="Website-Erstellungs-, Hosting- und Verwaltungsvertrag" /></div>' +
-            '    <div><label class="admin-clients-label" for="contractStartDate">Beginn</label><input id="contractStartDate" class="admin-clients-input" type="date" value="' + today + '" /></div>' +
-            '    <div><label class="admin-clients-label" for="contractEndDate">Ende</label><input id="contractEndDate" class="admin-clients-input" type="date" value="' + oneYearLater + '" /></div>' +
-            '    <div><label class="admin-clients-label" for="contractClientName">Auftragnehmer Name</label><input id="contractClientName" class="admin-clients-input" type="text" value="' + escapeHtml(clientName) + '" /></div>' +
-            '    <div><label class="admin-clients-label" for="contractClientOwner">Auftragnehmer Inhaber</label><input id="contractClientOwner" class="admin-clients-input" type="text" value="" placeholder="Inhaber" /></div>' +
-            '    <div class="admin-clients-field--full" style="grid-column:1/-1;"><label class="admin-clients-label" for="contractClientAddress">Auftragnehmer Anschrift</label><textarea id="contractClientAddress" class="admin-clients-textarea" rows="2">' + escapeHtml(clientAddress) + '</textarea></div>' +
-            '    <div><label class="admin-clients-label" for="contractSetupFee">Einrichtungsgebühr (EUR)</label><input id="contractSetupFee" class="admin-clients-input" type="number" step="0.01" value="200.00" /></div>' +
-            '    <div><label class="admin-clients-label" for="contractMonthlyFee">Monatliche Vergütung (EUR)</label><input id="contractMonthlyFee" class="admin-clients-input" type="number" step="0.01" value="85.00" /></div>' +
+            '    <div><label class="admin-clients-label" for="contractTemplateId">Vertragsvorlage</label><select id="contractTemplateId" class="admin-clients-input">' + templateOptions + '</select></div>' +
+            '    <div><label class="admin-clients-label" for="contractTitle">Vertragstitel</label><input id="contractTitle" class="admin-clients-input" type="text" value="" /></div>' +
             '  </div>' +
-            '  <div style="margin-top:0.75rem;">' +
-            '    <label class="admin-clients-label" for="contractServicesList">Leistungsumfang (eine Zeile = ein Bulletpoint)</label>' +
-            '    <textarea id="contractServicesList" class="admin-clients-textarea" rows="10">Erstellung einer Landingpage\nIntegration einer digitalen Speisekarte\nBereitstellung eines Reservierungssystems\nBereitstellung eines Bestellsystems\nEntwicklung und Bereitstellung einer Artikelverwaltung für den Betreiber\nAnbindung eines Chatbots zur Entgegennahme von Reservierungen und Bestellungen\nBereitstellung einer Bilderverwaltung einschließlich Galerie\nBereitstellung eines Einstellungsmanagements für den Betreiber\nHosting der Website\nTechnische Administration und Wartung der Website</textarea>' +
-            '  </div>' +
-            '  <div style="margin-top:0.75rem;">' +
-            '    <label class="admin-clients-label" for="contractPreview">Vorschau (editierbar)</label>' +
-            '    <textarea id="contractPreview" class="admin-clients-textarea" rows="18"></textarea>' +
-            '  </div>' +
+            '  <div id="contractTemplateErrorSummary" class="admin-clients-validation-summary" role="alert" hidden></div>' +
+            '  <div id="contractTemplateFields" class="admin-clients-template-shell"></div>' +
             '</section>';
 
-        window.adminOpenModal && window.adminOpenModal('Vertrag erstellen', body, {
+        window.adminOpenModal && window.adminOpenModal('Vertrag aus Vorlage erstellen', body, {
             type: 'form',
             modalClass: 'admin-modal--preview',
             buttons: [
-                { label: 'Speichern', variant: 'primary', onClick: submitCreatedContract },
+                { label: 'Erstellen', variant: 'primary', onClick: submitCreatedContract },
                 { label: 'Abbrechen', variant: 'secondary', onClick: function () { window.adminCloseModal && window.adminCloseModal(); } },
             ],
         });
 
-        updateContractPreviewFromBuilder();
+        var templateSelect = document.getElementById('contractTemplateId');
+        if (templateSelect) {
+            templateSelect.addEventListener('change', function () {
+                state.contractTemplateId = parsePositiveInt(templateSelect.value, 0);
+                state.contractTemplateValues = {};
+                renderContractTemplateFields();
+            });
+        }
+        renderContractTemplateFields();
+    }
 
-        [
-            'contractTitle',
-            'contractStartDate',
-            'contractEndDate',
-            'contractClientName',
-            'contractClientOwner',
-            'contractClientAddress',
-            'contractSetupFee',
-            'contractMonthlyFee',
-            'contractServicesList',
-        ].forEach(function (id) {
-            var node = document.getElementById(id);
-            if (!node) return;
-            node.addEventListener('input', updateContractPreviewFromBuilder);
+    function selectedContractTemplate() {
+        for (var i = 0; i < state.templates.length; i += 1) {
+            if (Number(state.templates[i].id) === Number(state.contractTemplateId)) return state.templates[i];
+        }
+        return null;
+    }
+
+    function renderContractTemplateFields() {
+        var container = document.getElementById('contractTemplateFields');
+        var template = selectedContractTemplate();
+        if (!container || !template) return;
+
+        var titleInput = document.getElementById('contractTitle');
+        if (titleInput && trim(titleInput.value) === '') titleInput.value = String(template.name || 'Vertrag');
+
+        var schema = Array.isArray(template.schemaJson) ? template.schemaJson : [];
+        container.innerHTML = schema.map(function (item) {
+            return renderContractSchemaItem(item, []);
+        }).join('') || '<p class="admin-clients-help">Die Vorlage enthält noch keine Vertragsfelder.</p>';
+
+        container.querySelectorAll('[data-contract-field-path]').forEach(function (field) {
+            var eventName = (field.type === 'checkbox' || field.type === 'radio' || field.tagName === 'SELECT') ? 'change' : 'input';
+            field.addEventListener(eventName, function () { updateContractFieldValue(field); });
+        });
+        container.querySelectorAll('[data-contract-repeater-action]').forEach(function (button) {
+            button.addEventListener('click', function () { handleContractRepeaterAction(button); });
+        });
+        bindContractRepeaterDragAndDrop(container);
+    }
+
+    function renderContractSchemaItem(item, parentPath, showLabels, forceInline) {
+        var labelsVisible = showLabels !== false;
+        if (!item || typeof item !== 'object') return '';
+        if (!contractSchemaItemIsVisible(item, parentPath)) return '';
+        var type = String(item.type || '').toLowerCase();
+        if (type === 'letterhead') return '';
+        if (type === 'page_break') return '<div class="admin-clients-template-page-break" data-contract-page-break style="border-top:2px dashed var(--border);border-bottom:2px dashed var(--border);padding:0.75rem;text-align:center;"><strong>Seitenumbruch</strong></div>';
+        if (type === 'section' || type === 'group') {
+            var sectionKey = trim(String(item.field_key || ''));
+            var optional = !!item.optional && sectionKey !== '';
+            var sectionPath = optional ? parentPath.concat([sectionKey]) : [];
+            if (optional && contractValueAt(sectionPath) === undefined) setContractValueAt(sectionPath, !!item.enabled_by_default);
+            var enabled = !optional || !!contractValueAt(sectionPath);
+            var allChildren = Array.isArray(item.items) ? item.items : [];
+            var pageBreaks = allChildren.filter(function (child) { return String(child && child.type || '').toLowerCase() === 'page_break'; });
+            var contentChildren = allChildren.filter(function (child) { return String(child && child.type || '').toLowerCase() !== 'page_break'; });
+            var forceStaticInline = sectionHasInlineChildren({ items: contentChildren });
+            var sectionChildren = '';
+            if (enabled) {
+                var inlineRun = [];
+                function flushInlineRun() {
+                    if (inlineRun.length === 0) return;
+                    sectionChildren += '<div class="admin-clients-template-fields" data-template-flow="inline">' + inlineRun.join('') + '</div>';
+                    inlineRun = [];
+                }
+                contentChildren.forEach(function (child) {
+                    var childType = String(child && child.type || '').toLowerCase();
+                    var isRepeaterBlock = childType === 'repeater' && String(child.flow || 'block') !== 'inline';
+                    if (isRepeaterBlock || childType === 'page_break') {
+                        flushInlineRun();
+                        sectionChildren += renderContractSchemaItem(child, parentPath, labelsVisible, false);
+                        return;
+                    }
+                    var isInline = String(child.flow || 'block') === 'inline' || (forceStaticInline && childType === 'static_text');
+                    var rendered = renderContractSchemaItem(child, parentPath, labelsVisible, forceStaticInline && childType === 'static_text');
+                    if (isInline) {
+                        inlineRun.push(rendered);
+                    } else {
+                        flushInlineRun();
+                        sectionChildren += rendered;
+                    }
+                });
+                flushInlineRun();
+            }
+            var toggle = optional ? '<label class="admin-clients-choice-row"><input type="checkbox" data-contract-field-path="' + escapeHtml(JSON.stringify(sectionPath)) + '" data-contract-field-type="boolean" ' + (enabled ? 'checked' : '') + ' /><span>' + escapeHtml(String(item.label || 'Sektion')) + ' hinzufügen</span></label>' : '';
+            return '<section class="admin-clients-template-section">' +
+                (item.label ? '<h4 class="admin-clients-template-section-title">' + escapeHtml(String(item.label)) + '</h4>' : '') +
+                (item.description ? '<p class="admin-clients-template-section-desc">' + escapeHtml(String(item.description)) + '</p>' : '') +
+                toggle + '<div class="admin-clients-template-section-body"' + (enabled ? '' : ' hidden') + '>' + sectionChildren + '</div></section>' +
+                (enabled ? pageBreaks.map(function (pageBreak) { return renderContractSchemaItem(pageBreak, parentPath); }).join('') : '');
+        }
+        if (type === 'repeater') return renderContractRepeater(item, parentPath);
+        if (type === 'payment_data') return renderPaymentDataBlock();
+        if (type === 'article_list' || type === 'menu_list') return '';
+        if (type === 'static_text') {
+            var staticKey = trim(String(item.field_key || ''));
+            var staticActivationPath = parentPath.concat([staticKey + '__enabled']);
+            if (item.optional && contractValueAt(staticActivationPath) === undefined) setContractValueAt(staticActivationPath, !!item.enabled_by_default);
+            var staticEnabled = !item.optional || !!contractValueAt(staticActivationPath);
+            var staticToggleLabel = trim(String(item.toggle_label || item.content || item.label || 'Inhalt'));
+            var staticToggle = item.optional ? '<div class="admin-clients-optional-control"><strong>' + escapeHtml(staticToggleLabel) + '</strong><label class="admin-clients-choice-row"><input type="checkbox" data-contract-field-path="' + escapeHtml(JSON.stringify(staticActivationPath)) + '" data-contract-field-type="boolean" ' + (staticEnabled ? 'checked' : '') + ' /><span>' + escapeHtml(staticToggleLabel) + '</span></label></div>' : '';
+            var staticInline = !!forceInline || String(item.flow || 'block') === 'inline';
+            var staticWidth = Math.max(5, Math.min(100, parseInt(String(item.inline_width || 25), 10) || 25));
+            var staticAlignment = ['left', 'center', 'right'].indexOf(String(item.alignment || 'left')) >= 0 ? String(item.alignment || 'left') : 'left';
+            var staticDisplay = staticInline ? (forceInline ? 'display:inline;width:auto;margin:0;' : 'display:inline-block;width:' + staticWidth + '%;') + 'vertical-align:baseline;' : '';
+            var staticTag = staticInline ? 'span' : 'div';
+            return staticToggle + (staticEnabled ? '<' + staticTag + ' class="admin-clients-template-field admin-clients-field--full" style="' + staticDisplay + 'text-align:' + staticAlignment + ';">' +
+                '<span class="admin-clients-template-section-desc" style="margin:0;">' +
+                escapeHtml(interpolateContractTemplateText(String(item.content || item.label || ''), state.contractTemplateValues)).replace(/\n/g, staticInline ? ' ' : '<br>') +
+                '</span></' + staticTag + '>' : '');
+        }
+
+        var key = trim(String(item.field_key || ''));
+        if (key === '') return '';
+        var path = parentPath.concat([key]);
+        var activationKey = key + '__enabled';
+        var activationPath = parentPath.concat([activationKey]);
+        if (item.optional && contractValueAt(activationPath) === undefined) {
+            setContractValueAt(activationPath, !!item.enabled_by_default);
+        }
+        var fieldEnabled = !item.optional || !!contractValueAt(activationPath);
+        var encodedPath = escapeHtml(JSON.stringify(path));
+        var value = contractValueAt(path);
+        if (value === undefined && inArray(type, ['text', 'textarea', 'number'])) {
+            value = type === 'number'
+                ? (item.default_value === '' || item.default_value === undefined || item.default_value === null ? '' : String(item.default_value))
+                : String(item.default_value || '');
+            setContractValueAt(path, value);
+        }
+        var required = item.required ? ' required' : '';
+        var label = escapeHtml(String(item.label || key));
+        var control = '';
+        var options = Array.isArray(item.options) ? item.options : [];
+        if (type === 'textarea') {
+            control = '<textarea class="admin-clients-textarea" data-contract-field-path="' + encodedPath + '" rows="4"' + required + '>' + escapeHtml(value == null ? '' : String(value)) + '</textarea>';
+        } else if (type === 'select' || type === 'radio' || type === 'checkbox_single' || type === 'checkbox_multiple') {
+            control = renderContractChoiceControl(item, path, options, value);
+        } else {
+            var inputType = type === 'date' ? 'date' : 'text';
+            var numberAttributes = type === 'number' ? ' inputmode="decimal" pattern="[0-9]+(?:,[0-9]+)?"' : '';
+            control = '<input class="admin-clients-input" type="' + inputType + '" data-contract-field-path="' + encodedPath + '" value="' + escapeHtml(toContractInputValue(type, value)) + '"' + numberAttributes + required + ' />';
+        }
+
+        var valueCss = (['text', 'textarea', 'number', 'date'].indexOf(type) >= 0 && item.bold !== false ? 'font-weight:700;' : '') + (['text', 'textarea', 'number', 'date'].indexOf(type) >= 0 && item.underline ? 'text-decoration:underline;' : '');
+        if (valueCss !== '') control = control.replace('>', ' style="' + valueCss + '">');
+
+        var inline = String(item.flow || 'block') === 'inline';
+        var inlineWidth = Math.max(5, Math.min(100, parseInt(String(item.inline_width || 25), 10) || 25));
+        var alignment = ['left', 'center', 'right'].indexOf(String(item.alignment || 'left')) >= 0 ? String(item.alignment || 'left') : 'left';
+        var fieldStyle = 'text-align:' + alignment + ';' + (inline ? 'display:inline;margin:0;line-height:inherit;vertical-align:baseline;' : '');
+        if (inline) control = control.replace('class="admin-clients-input"', 'class="admin-clients-input" style="display:inline;width:auto;min-width:0;min-height:0;height:auto;padding:0;line-height:inherit;vertical-align:baseline;"');
+        var toggleLabel = trim(String(item.toggle_label || item.label || key || 'Optionales Element'));
+        var optionalToggle = item.optional ? '<div class="admin-clients-optional-control"><strong>' + escapeHtml(toggleLabel) + '</strong><label class="admin-clients-choice-row"><input type="checkbox" data-contract-field-path="' + escapeHtml(JSON.stringify(activationPath)) + '" data-contract-field-type="boolean" ' + (fieldEnabled ? 'checked' : '') + ' /><span>' + escapeHtml(toggleLabel) + '</span></label></div>' : '';
+        return '<div class="admin-clients-template-field' + (item.width === 'half' && !inline ? ' admin-clients-template-field--half' : '') + '" style="' + fieldStyle + '">' + optionalToggle +
+            (!fieldEnabled ? '' : ((labelsVisible && !item.hide_label && trim(String(item.label || '')) !== '' ? '<label class="admin-clients-label">' + label + (item.required ? ' *' : '') + '</label>' : '') + control +
+            (item.help_text ? '<div class="admin-clients-help">' + escapeHtml(String(item.help_text)) + '</div>' : '') + '')) + '</div>';
+    }
+
+    function sectionHasInlineChildren(section) {
+        return Array.isArray(section.items) && section.items.some(function (item) {
+            if (!item || typeof item !== 'object') return false;
+            if (String(item.flow || 'block') === 'inline') return true;
+            return (item.type === 'section' || item.type === 'group') && sectionHasInlineChildren(item);
+        });
+    }
+
+    function renderContractRepeater(field, parentPath) {
+        var key = trim(String(field.field_key || ''));
+        if (key === '') return '';
+        var path = parentPath.concat([key]);
+        var activationPath = parentPath.concat([key + '__enabled']);
+        if (field.optional && contractValueAt(activationPath) === undefined) setContractValueAt(activationPath, !!field.enabled_by_default);
+        var enabled = !field.optional || !!contractValueAt(activationPath);
+        var rows = contractValueAt(path);
+        if (!Array.isArray(rows)) {
+            rows = cloneTemplateDefaultItems(field.default_items);
+            setContractValueAt(path, rows);
+        }
+        var minItems = Math.max(0, parseInt(String(field.min_items || 0), 10) || 0);
+        var maxItems = Math.max(0, parseInt(String(field.max_items || 0), 10) || 0);
+        while (rows.length < minItems) rows.push({});
+        var itemLabel = trim(String(field.item_label || 'Eintrag')) || 'Eintrag';
+        var children = Array.isArray(field.items) ? field.items : [];
+        var bulletList = String(field.list_style || 'cards') === 'bullets';
+        var hideItemLabels = !!field.hide_item_labels;
+        var itemsHtml = rows.map(function (row, index) {
+            var rowChildren = children.map(function (child) {
+                var renderChild = Object.assign({}, child);
+                if (!Object.prototype.hasOwnProperty.call(renderChild, 'bold')) renderChild.bold = field.bold !== false;
+                if (!Object.prototype.hasOwnProperty.call(renderChild, 'underline')) renderChild.underline = !!field.underline;
+                return renderContractSchemaItem(renderChild, path.concat([index]), !(bulletList && hideItemLabels));
+            }).join('');
+            var encodedRepeaterPath = escapeHtml(JSON.stringify(path));
+            var dragHandle = '<button type="button" class="admin-clients-repeater-drag-handle" draggable="true" data-contract-repeater-drag-path="' + encodedRepeaterPath + '" data-contract-row-index="' + index + '" aria-label="Eintrag verschieben" title="Eintrag verschieben">&#8942;&#8942;</button>';
+            var remove = '<button type="button" class="admin-clients-page-btn" data-contract-repeater-action="remove" data-contract-repeater-path="' + encodedRepeaterPath + '" data-contract-row-index="' + index + '">Entfernen</button>';
+            var rowAttributes = ' data-contract-repeater-row-path="' + encodedRepeaterPath + '" data-contract-row-index="' + index + '"';
+            if (bulletList) {
+                return '<li' + rowAttributes + ' style="margin:0.4rem 0;color:inherit;">' + dragHandle + ((!hideItemLabels && itemLabel) ? '<strong>' + escapeHtml(itemLabel + ' ' + (index + 1)) + ': </strong>' : '') +
+                    rowChildren + ' ' + remove + '</li>';
+            }
+            return '<section class="admin-clients-template-section"' + rowAttributes + '>' +
+                '<div class="admin-clients-inline-actions">' + dragHandle + '<strong>' + (!hideItemLabels ? escapeHtml(itemLabel + ' ' + (index + 1)) : '') + '</strong>' + remove + '</div>' +
+                '<div class="admin-clients-template-fields">' + rowChildren + '</div></section>';
+        }).join('');
+        var canAdd = maxItems === 0 || rows.length < maxItems;
+        var toggleLabel = trim(String(field.toggle_label || field.label || 'Liste'));
+        var activation = field.optional ? '<div class="admin-clients-optional-control"><strong>' + escapeHtml(toggleLabel) + '</strong><label class="admin-clients-choice-row"><input type="checkbox" data-contract-field-path="' + escapeHtml(JSON.stringify(activationPath)) + '" data-contract-field-type="boolean" ' + (enabled ? 'checked' : '') + ' /><span>' + escapeHtml(toggleLabel) + '</span></label></div>' : '';
+        return activation + '<section class="admin-clients-template-section admin-clients-template-repeater' + (bulletList ? ' is-bullets' : '') + '"' + (enabled ? '' : ' hidden') + '>' +
+            '<div class="admin-clients-inline-actions"><h4 class="admin-clients-template-section-title">' + escapeHtml(String(field.label || 'Liste')) + '</h4>' +
+            (canAdd ? '<button type="button" class="admin-clients-page-btn" data-contract-repeater-action="add" data-contract-repeater-path="' + escapeHtml(JSON.stringify(path)) + '">Hinzufügen</button>' : '') + '</div>' +
+            (bulletList ? '<ul style="margin:0;padding-left:1.4rem;">' + itemsHtml + '</ul>' : itemsHtml) +
+            (!itemsHtml ? '<p class="admin-clients-help">Noch keine Einträge vorhanden.</p>' : '') + '</section>';
+    }
+
+    function renderContractChoiceControl(field, path, options, value) {
+        var encodedPath = escapeHtml(JSON.stringify(path));
+        var type = String(field.type || '').toLowerCase();
+        if (type === 'select') {
+            return '<select class="admin-clients-input" data-contract-field-path="' + encodedPath + '">' +
+                '<option value="">Bitte wählen</option>' + options.map(function (option) {
+                    var text = String(option);
+                    return '<option value="' + escapeHtml(text) + '"' + (String(value || '') === text ? ' selected' : '') + '>' + escapeHtml(text) + '</option>';
+                }).join('') + '</select>';
+        }
+        var selected = Array.isArray(value) ? value.map(String) : (value == null ? [] : [String(value)]);
+        var inputType = type === 'radio' ? 'radio' : 'checkbox';
+        return '<div class="admin-clients-choice-group">' + options.map(function (option) {
+            var text = String(option);
+            return '<label class="admin-clients-choice-row"><input type="' + inputType + '" data-contract-field-path="' + encodedPath + '" data-contract-choice-type="' + type + '" value="' + escapeHtml(text) + '"' + (selected.indexOf(text) >= 0 ? ' checked' : '') + ' /><span>' + escapeHtml(text) + '</span></label>';
+        }).join('') + '</div>';
+    }
+
+    function updateContractFieldValue(element) {
+        var path = decodeContractPath(element.getAttribute('data-contract-field-path'));
+        var choiceType = String(element.getAttribute('data-contract-choice-type') || '');
+        var fieldType = String(element.getAttribute('data-contract-field-type') || '');
+        if (fieldType === 'boolean') {
+            setContractValueAt(path, !!element.checked);
+        } else if (choiceType === 'checkbox_multiple') {
+            var container = document.getElementById('contractTemplateFields');
+            var selected = [];
+            if (container) container.querySelectorAll('[data-contract-field-path]').forEach(function (candidate) {
+                if (candidate !== element && JSON.stringify(decodeContractPath(candidate.getAttribute('data-contract-field-path'))) !== JSON.stringify(path)) return;
+                if (candidate === element || candidate.getAttribute('data-contract-choice-type') === 'checkbox_multiple') {
+                    if (candidate.checked) selected.push(String(candidate.value || ''));
+                }
+            });
+            setContractValueAt(path, selected);
+        } else if (choiceType === 'checkbox_single') {
+            setContractValueAt(path, element.checked ? String(element.value || '') : '');
+        } else {
+            setContractValueAt(path, element.value);
+        }
+        var changedKey = String(path[path.length - 1] || '');
+        if (fieldType === 'boolean' || changedKey.endsWith('__enabled') || contractFieldControlsVisibility(changedKey)) {
+            renderContractTemplateFields();
+        }
+    }
+
+    function contractFieldControlsVisibility(fieldKey) {
+        var template = selectedContractTemplate();
+        return schemaContainsVisibilityController(Array.isArray(template && template.schemaJson) ? template.schemaJson : [], fieldKey);
+    }
+
+    function schemaContainsVisibilityController(schema, fieldKey) {
+        return schema.some(function (item) {
+            if (!item || typeof item !== 'object') return false;
+            if (String(item.visibility_field_key || '') === String(fieldKey)) return true;
+            return Array.isArray(item.items) && schemaContainsVisibilityController(item.items, fieldKey);
+        }) || selectedTemplateHasOptionalSectionKey(schema, fieldKey);
+    }
+
+    function selectedTemplateHasOptionalSectionKey(schema, fieldKey) {
+        return schema.some(function (item) {
+            if (!item || typeof item !== 'object') return false;
+            if (item.optional && String(item.field_key || '') === String(fieldKey)) return true;
+            return Array.isArray(item.items) && selectedTemplateHasOptionalSectionKey(item.items, fieldKey);
+        });
+    }
+
+    function contractSchemaItemIsVisible(item, parentPath) {
+        var key = trim(String(item.visibility_field_key || ''));
+        if (key === '') return true;
+        var controlPath = parentPath.concat([key]);
+        var value = contractValueAt(controlPath);
+        return schemaConditionsSatisfied([{ field_key: key, operator: item.visibility_operator || 'equals', value: item.visibility_value || '' }], contractContextAt(parentPath));
+    }
+
+    function contractContextAt(path) {
+        if (path.length === 0) return state.contractTemplateValues;
+        var value = contractValueAt(path);
+        return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+    }
+
+    function bindContractRepeaterDragAndDrop(container) {
+        container.querySelectorAll('[data-contract-repeater-drag-path]').forEach(function (handle) {
+            handle.addEventListener('dragstart', function (event) {
+                if (!event.dataTransfer) return;
+                event.dataTransfer.effectAllowed = 'move';
+                event.dataTransfer.setData('text/plain', JSON.stringify({
+                    path: decodeContractPath(handle.getAttribute('data-contract-repeater-drag-path')),
+                    index: parseInt(String(handle.getAttribute('data-contract-row-index') || ''), 10),
+                }));
+                var row = handle.closest('[data-contract-repeater-row-path]');
+                if (row) row.classList.add('is-dragging');
+            });
+            handle.addEventListener('dragend', function () {
+                var row = handle.closest('[data-contract-repeater-row-path]');
+                if (row) row.classList.remove('is-dragging');
+            });
+        });
+        container.querySelectorAll('[data-contract-repeater-row-path]').forEach(function (row) {
+            row.addEventListener('dragover', function (event) {
+                event.preventDefault();
+                if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+            });
+            row.addEventListener('drop', function (event) {
+                event.preventDefault();
+                if (!event.dataTransfer) return;
+                try {
+                    var source = JSON.parse(event.dataTransfer.getData('text/plain') || '{}');
+                    var path = decodeContractPath(row.getAttribute('data-contract-repeater-row-path'));
+                    if (JSON.stringify(source.path) !== JSON.stringify(path)) return;
+                    var rows = contractValueAt(path);
+                    if (!Array.isArray(rows)) return;
+                    moveArrayItem(rows, Number(source.index), parseInt(String(row.getAttribute('data-contract-row-index') || ''), 10));
+                    setContractValueAt(path, rows);
+                    renderContractTemplateFields();
+                } catch (_error) {
+                    return;
+                }
+            });
+        });
+    }
+
+    function moveArrayItem(items, sourceIndex, targetIndex) {
+        if (!Array.isArray(items) || !Number.isInteger(sourceIndex) || !Number.isInteger(targetIndex)) return false;
+        if (sourceIndex === targetIndex || sourceIndex < 0 || sourceIndex >= items.length || targetIndex < 0 || targetIndex >= items.length) return false;
+        var moved = items.splice(sourceIndex, 1)[0];
+        items.splice(targetIndex, 0, moved);
+        return true;
+    }
+
+    function handleContractRepeaterAction(button) {
+        var path = decodeContractPath(button.getAttribute('data-contract-repeater-path'));
+        var rows = contractValueAt(path);
+        if (!Array.isArray(rows)) rows = [];
+        if (button.getAttribute('data-contract-repeater-action') === 'add') {
+            rows.push({});
+        } else {
+            var index = parseInt(button.getAttribute('data-contract-row-index'), 10);
+            if (Number.isFinite(index) && rows[index]) rows.splice(index, 1);
+        }
+        setContractValueAt(path, rows);
+        renderContractTemplateFields();
+    }
+
+    function decodeContractPath(raw) {
+        try {
+            var parsed = JSON.parse(String(raw || '[]'));
+            return Array.isArray(parsed) ? parsed : [];
+        } catch (_) {
+            return [];
+        }
+    }
+
+    function contractValueAt(path) {
+        var current = state.contractTemplateValues;
+        for (var i = 0; i < path.length; i += 1) {
+            if (current === null || typeof current !== 'object' || !Object.prototype.hasOwnProperty.call(current, path[i])) return undefined;
+            current = current[path[i]];
+        }
+        return current;
+    }
+
+    function setContractValueAt(path, value) {
+        if (path.length === 0) return;
+        var current = state.contractTemplateValues;
+        for (var i = 0; i < path.length - 1; i += 1) {
+            var part = path[i];
+            var nextPart = path[i + 1];
+            if (!current[part] || typeof current[part] !== 'object') current[part] = typeof nextPart === 'number' ? [] : {};
+            current = current[part];
+        }
+        current[path[path.length - 1]] = value;
+    }
+
+    function cloneTemplateDefaultItems(items) {
+        if (!Array.isArray(items)) return [];
+        return items.map(function (item) {
+            return item && typeof item === 'object' && !Array.isArray(item) ? JSON.parse(JSON.stringify(item)) : {};
+        });
+    }
+
+    function toContractInputValue(type, value) {
+        if (type === 'number') return value == null ? '' : String(value).replace('.', ',');
+        if (type === 'date' && Number.isFinite(Number(value)) && Number(value) > 1000000000) {
+            return new Date(Number(value) * 1000).toISOString().slice(0, 10);
+        }
+        return value == null ? '' : String(value);
+    }
+
+    function interpolateContractTemplateText(content, values) {
+        return String(content || '').replace(/\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g, function (match, key) {
+            var value = values[key];
+            return Array.isArray(value) ? value.map(String).join(', ') : (value == null ? '' : String(value));
         });
     }
 
@@ -2756,12 +3352,12 @@
             'Henz Software Solutions\n' +
             'Inhaber Christoph Henz, Sitz in\n' +
             'Güterberg 30a\n' +
-            '63739 Aschaffenburg - nachfolgend "Auftraggeber" -\n' +
+            '63739 Aschaffenburg - nachfolgend "Auftragnehmer" -\n' +
             'und\n' +
             clientName + '\n' +
             clientOwner + ', Sitz in\n' +
             clientAddress + '\n' +
-            '- nachfolgend "Auftragnehmer" -\n\n' +
+            '- nachfolgend "Auftraggeber" -\n\n' +
             'wird folgender Vertrag geschlossen:\n\n' +
             'Präambel\n' +
             'Der Auftraggeber und der Auftragnehmer haben einen umfassenden Hostingvertrag geschlossen, dessen Vertragszweck es ist, für den Auftraggeber eine Webpräsenz zu erstellen. Zur Förderung dieses Vertragszweckes wird der Auftragnehmer die offizielle Website des Auftraggebers für den deutschen Raum betreiben.\n\n' +
@@ -2875,44 +3471,71 @@
             'Gerichtsstand ist - soweit gesetzlich zulässig - der Sitz des Auftraggebers.\n\r';
     }
 
+    function sanitizeContractTemplateValues(values, schema) {
+        var source = values && typeof values === 'object' ? values : {};
+        var result = {};
+        (Array.isArray(schema) ? schema : []).forEach(function (item) {
+            if (!item || typeof item !== 'object') return;
+            var type = String(item.type || '').toLowerCase();
+            var key = trim(String(item.field_key || ''));
+            if (item.optional && key !== '') {
+                var activationKey = key + '__enabled';
+                if (Object.prototype.hasOwnProperty.call(source, activationKey)) {
+                    result[activationKey] = !!source[activationKey];
+                }
+            }
+            if (type === 'static_text') return;
+            if (type === 'letterhead' || type === 'page_break' || type === 'payment_data' || type === 'article_list' || type === 'menu_list') return;
+            if (type === 'section' || type === 'group') {
+                if (key !== '' && Object.prototype.hasOwnProperty.call(source, key)) result[key] = !!source[key];
+                var childValues = sanitizeContractTemplateValues(source, Array.isArray(item.items) ? item.items : []);
+                Object.keys(childValues).forEach(function (childKey) { result[childKey] = childValues[childKey]; });
+                return;
+            }
+            if (key === '' || !Object.prototype.hasOwnProperty.call(source, key)) return;
+            if (type === 'repeater' && Array.isArray(source[key])) {
+                result[key] = source[key].map(function (row) {
+                    return sanitizeContractTemplateValues(row, Array.isArray(item.items) ? item.items : []);
+                });
+                return;
+            }
+            result[key] = source[key];
+        });
+        return result;
+    }
+
     function submitCreatedContract() {
         if (!state.selectedClientId) return;
 
         var projectId = parsePositiveInt(getValue('contractProjectId'), 0);
-        var startDate = trim(getValue('contractStartDate'));
-        var endDate = trim(getValue('contractEndDate'));
         var title = trim(getValue('contractTitle'));
-        var preview = trim(getRawValue('contractPreview'));
+        var template = selectedContractTemplate();
 
         if (projectId <= 0) {
             notify('warning', 'Bitte ein Projekt auswählen.');
             return;
         }
-        if (startDate === '') {
-            notify('warning', 'Bitte ein Startdatum setzen.');
+        if (!template) {
+            notify('warning', 'Bitte eine Vertragsvorlage auswählen.');
             return;
         }
-        if (preview === '') {
-            notify('warning', 'Vertragstext darf nicht leer sein.');
+
+        clearContractTemplateErrors();
+        var invalidControl = document.querySelector('#contractTemplateFields :invalid');
+        if (invalidControl) {
+            var invalidPath = String(invalidControl.getAttribute('data-contract-field-path') || '[]');
+            applyContractTemplateErrors({ [contractErrorKeyFromPath(invalidPath)]: ['required field is missing'] });
+            invalidControl.focus();
+            if (invalidControl.reportValidity) invalidControl.reportValidity();
             return;
         }
 
         var payload = {
             project_id: projectId,
-            start_date: startDate,
-            end_date: endDate,
             title: title,
-            contract_text: preview,
-            builder_data: {
-                contractor_name: trim(getValue('contractClientName')),
-                contractor_owner: trim(getValue('contractClientOwner')),
-                contractor_address: trim(getRawValue('contractClientAddress')),
-                start_date: startDate,
-                end_date: endDate,
-                setup_fee: trim(getValue('contractSetupFee')),
-                monthly_fee: trim(getValue('contractMonthlyFee')),
-                services: parseContractServicesList(getRawValue('contractServicesList')),
-            },
+            template_id: Number(template.id),
+            template_version_id: Number(template.currentVersionId),
+            template_values: sanitizeContractTemplateValues(state.contractTemplateValues, Array.isArray(template.schemaJson) ? template.schemaJson : []),
         };
 
         fetch(apiUrl(cfg.api && cfg.api.contracts_create, state.selectedClientId), {
@@ -2924,10 +3547,12 @@
             .then(parseJsonResponse)
             .then(function (result) {
                 if (result.status !== 201 && result.status !== 200) {
-                    throw new Error(extractErrorMessage(result, 'Vertrag konnte nicht gespeichert werden.'));
+                    var error = new Error(extractErrorMessage(result, 'Vertrag konnte nicht gespeichert werden.'));
+                    error.validationErrors = result.json && result.json.errors ? result.json.errors : null;
+                    throw error;
                 }
 
-                notify('success', 'Vertrag wurde erstellt.');
+                notify('success', 'Vertrag wurde aus der Vorlage erstellt.');
                 window.adminCloseModal && window.adminCloseModal();
                 return fetchClientContracts(state.selectedClientId).then(function () {
                     state.infoSubtab = 'contracts';
@@ -2936,8 +3561,105 @@
                 });
             })
             .catch(function (err) {
+                if (err && err.validationErrors) {
+                    applyContractTemplateErrors(err.validationErrors);
+                    var fieldCount = Object.keys(err.validationErrors).length;
+                    notify('error', 'Bitte ' + fieldCount + (fieldCount === 1 ? ' markiertes Feld' : ' markierte Felder') + ' korrigieren.');
+                    return;
+                }
                 notify('error', err && err.message ? err.message : 'Vertrag konnte nicht erstellt werden.');
             });
+    }
+
+    function clearContractTemplateErrors() {
+        var summary = document.getElementById('contractTemplateErrorSummary');
+        if (summary) {
+            summary.hidden = true;
+            summary.innerHTML = '';
+        }
+        document.querySelectorAll('#contractTemplateFields [aria-invalid="true"]').forEach(function (control) {
+            control.removeAttribute('aria-invalid');
+            control.classList.remove('is-invalid');
+        });
+        document.querySelectorAll('#contractTemplateFields [data-contract-error]').forEach(function (node) {
+            node.remove();
+        });
+    }
+
+    function applyContractTemplateErrors(errors) {
+        clearContractTemplateErrors();
+        var template = selectedContractTemplate();
+        var schema = template && Array.isArray(template.schemaJson) ? template.schemaJson : [];
+        var summary = document.getElementById('contractTemplateErrorSummary');
+        var items = [];
+        var firstControl = null;
+
+        Object.keys(errors || {}).forEach(function (rawKey) {
+            var codes = Array.isArray(errors[rawKey]) ? errors[rawKey] : [errors[rawKey]];
+            var key = String(rawKey || 'field').split('.').pop();
+            var label = contractSchemaFieldLabel(schema, key) || key;
+            var message = codes.map(contractValidationMessage).filter(Boolean).join(' ');
+            items.push('<li><strong>' + escapeHtml(label) + ':</strong> ' + escapeHtml(message || 'Die Angabe ist ungültig.') + '</li>');
+
+            var controls = [];
+            document.querySelectorAll('#contractTemplateFields [data-contract-field-path]').forEach(function (control) {
+                var path = decodeContractPath(control.getAttribute('data-contract-field-path'));
+                if (path.length > 0 && String(path[path.length - 1]) === key) controls.push(control);
+                else if (path.length > 0 && String(path[0]) === key) controls.push(control);
+            });
+            controls.forEach(function (control) {
+                control.setAttribute('aria-invalid', 'true');
+                control.classList.add('is-invalid');
+                if (!firstControl) firstControl = control;
+                var container = control.closest('.admin-clients-template-field') || control.parentElement;
+                if (container && !container.querySelector('[data-contract-error="' + cssEscape(key) + '"]')) {
+                    var fieldError = document.createElement('div');
+                    fieldError.className = 'admin-clients-field-error';
+                    fieldError.setAttribute('data-contract-error', key);
+                    fieldError.textContent = message || 'Die Angabe ist ungültig.';
+                    container.appendChild(fieldError);
+                }
+            });
+        });
+
+        if (summary) {
+            summary.innerHTML = '<strong>Bitte folgende Angaben prüfen:</strong><ul>' + items.join('') + '</ul>';
+            summary.hidden = items.length === 0;
+        }
+        if (firstControl) {
+            firstControl.focus();
+            if (firstControl.scrollIntoView) firstControl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+    }
+
+    function contractErrorKeyFromPath(rawPath) {
+        var path = decodeContractPath(rawPath);
+        return path.length > 0 ? String(path[path.length - 1] || 'field') : 'field';
+    }
+
+    function contractSchemaFieldLabel(schema, fieldKey) {
+        for (var i = 0; i < schema.length; i += 1) {
+            var item = schema[i];
+            if (!item || typeof item !== 'object') continue;
+            if (String(item.field_key || '') === fieldKey) return trim(String(item.label || fieldKey));
+            var nested = contractSchemaFieldLabel(Array.isArray(item.items) ? item.items : [], fieldKey);
+            if (nested) return nested;
+        }
+        return '';
+    }
+
+    function contractValidationMessage(code) {
+        var value = trim(String(code || ''));
+        var normalized = value.toLowerCase();
+        if (normalized.indexOf('required field is missing') >= 0 || normalized === 'required') return 'Dieses Pflichtfeld fehlt.';
+        if (normalized.indexOf('invalid date format') >= 0 || normalized.indexOf('invalid date value') >= 0) return 'Bitte ein gültiges Datum eingeben.';
+        if (normalized.indexOf('must be numeric') >= 0) return 'Bitte eine Zahl eingeben.';
+        if (normalized.indexOf('must not be empty') >= 0) return 'Das Feld darf nicht leer sein.';
+        if (normalized.indexOf('field is not part of schema_json') >= 0) return 'Dieses Feld gehört nicht zur aktuellen Vorlage. Bitte neu laden.';
+        if (normalized.indexOf('must contain at least') >= 0) return 'Die erforderliche Mindestanzahl ist noch nicht erreicht.';
+        if (normalized.indexOf('must contain at most') >= 0) return 'Es sind zu viele Einträge vorhanden.';
+        if (normalized.indexOf('item ') === 0) return value.replace(/^item /i, 'Eintrag ').replace('required field is missing', 'Pflichtfeld fehlt');
+        return value;
     }
 
     function openUploadContractModal() {
@@ -3277,70 +3999,17 @@
     function fetchLatestTemplates() {
         if (state.templatesLoaded) return Promise.resolve();
 
-        var params = new URLSearchParams({ active_only: '1', page: '1', per_page: '100' });
-        return fetch('/admin/form-templates/data?' + params.toString(), {
+        return fetch(apiUrl(cfg.api && cfg.api.contract_templates), {
             credentials: 'include',
             headers: { Accept: 'application/json' },
         })
             .then(parseJsonResponse)
             .then(function (result) {
-                if (result.status !== 200) {
-                    state.templates = [];
-                    state.templatesLoaded = true;
-                    return;
-                }
-
-                var rows = result.json && result.json.data && result.json.data.data;
-                rows = Array.isArray(rows) ? rows : [];
-
-                return Promise.all(rows.map(function (template) {
-                    var templateId = parsePositiveInt(template.id, 0);
-                    if (templateId <= 0) return null;
-
-                    return fetch('/admin/form-templates/data/' + templateId + '/versions', {
-                        credentials: 'include',
-                        headers: { Accept: 'application/json' },
-                    })
-                        .then(parseJsonResponse)
-                        .then(function (versionsRes) {
-                            if (versionsRes.status !== 200) return null;
-                            var versions = versionsRes.json && versionsRes.json.data && versionsRes.json.data.versions;
-                            versions = Array.isArray(versions) ? versions : [];
-                            if (versions.length === 0) return null;
-
-                            var latest = versions.reduce(function (acc, item) {
-                                if (!acc) return item;
-                                return Number(item.version_no || 0) > Number(acc.version_no || 0) ? item : acc;
-                            }, null);
-                            if (!latest || !latest.id) return null;
-
-                            return fetch('/admin/form-templates/data/' + templateId + '/versions/' + latest.id, {
-                                credentials: 'include',
-                                headers: { Accept: 'application/json' },
-                            })
-                                .then(parseJsonResponse)
-                                .then(function (versionRes) {
-                                    if (versionRes.status !== 200) return null;
-                                    var version = versionRes.json && versionRes.json.data ? versionRes.json.data.version : null;
-                                    var schema = version && Array.isArray(version.schema_json) ? version.schema_json : [];
-
-                                    return {
-                                        id: templateId,
-                                        name: String(template.name || ('Template #' + templateId)),
-                                        currentVersionId: parsePositiveInt(latest.id, 0),
-                                        currentVersionNo: parsePositiveInt(latest.version_no, 0),
-                                        schemaJson: schema,
-                                    };
-                                });
-                        })
-                        .catch(function () { return null; });
-                }));
-            })
-            .then(function (items) {
-                if (!Array.isArray(items)) items = [];
-                state.templates = items.filter(function (x) {
-                    return x && x.id > 0 && x.currentVersionId > 0;
-                });
+                if (result.status !== 200) throw new Error(extractErrorMessage(result, 'Vertragsvorlagen konnten nicht geladen werden.'));
+                var rows = result.json && result.json.data && result.json.data.templates;
+                state.templates = Array.isArray(rows) ? rows.filter(function (template) {
+                    return Number(template.id) > 0 && Number(template.currentVersionId) > 0;
+                }) : [];
                 state.templatesLoaded = true;
                 if (!state.selectedTemplateId && state.templates.length > 0) {
                     state.selectedTemplateId = state.templates[0].id;
@@ -3357,6 +4026,7 @@
         if (!canManage || !state.selectedClientId) return;
 
         var payload = {
+            company_name: getValue('clientCompanyName'),
             name: getValue('clientName'),
             email: getValue('clientEmail'),
             phone: getValue('clientPhone'),
@@ -3851,9 +4521,15 @@
         return null;
     }
 
-    function readFieldValue(fieldKey, fieldType) {
-        var nodes = root.querySelectorAll('[data-form-field="' + cssEscape(fieldKey) + '"]');
+    function readFieldValue(fieldKey, fieldType, fieldPathRaw) {
+        var nodes = Array.from(root.querySelectorAll('[data-form-field="' + cssEscape(fieldKey) + '"]')).filter(function (node) {
+            return fieldPathRaw === undefined || String(node.getAttribute('data-form-path') || '') === String(fieldPathRaw);
+        });
         if (!nodes || nodes.length === 0) return '';
+
+        if (fieldType === 'boolean') {
+            return !!(nodes[0] && nodes[0].checked);
+        }
 
         if (fieldType === 'checkbox_multiple') {
             var values = [];
@@ -3896,6 +4572,7 @@
 
         for (var i = 0; i < fields.length; i += 1) {
             var field = fields[i];
+            if (!schemaConditionsSatisfied(field.conditions, draft)) continue;
             var fieldKey = field.field_key;
             var rawValue = draft[fieldKey];
             var result = normalizeFieldValue(field, rawValue);
@@ -3907,7 +4584,7 @@
         if (requireRequired) {
             for (var j = 0; j < fields.length; j += 1) {
                 var req = fields[j];
-                if (!req.required) continue;
+                if (!req.required || !schemaConditionsSatisfied(req.conditions, draft)) continue;
                 if (!Object.prototype.hasOwnProperty.call(payload, req.field_key) || isEmptyNormalizedValue(req.type, payload[req.field_key])) {
                     errors[req.field_key] = 'Pflichtfeld ist erforderlich.';
                 }
@@ -3919,6 +4596,10 @@
 
     function normalizeFieldValue(field, rawValue) {
         var type = String(field.type || 'text').toLowerCase();
+
+        if (type === 'boolean') {
+            return { hasValue: true, value: !!rawValue, error: '' };
+        }
 
         if (type === 'checkbox_multiple') {
             var multi = Array.isArray(rawValue) ? rawValue : [];
@@ -4003,24 +4684,36 @@
         return { hasValue: true, value: textValue, error: '' };
     }
 
-    function flattenSchemaFields(schema) {
+    function flattenSchemaFields(schema, inheritedConditions) {
         var result = [];
+        var parentConditions = Array.isArray(inheritedConditions) ? inheritedConditions : [];
         if (!Array.isArray(schema)) return result;
 
         for (var i = 0; i < schema.length; i += 1) {
             var item = schema[i];
             if (!item || typeof item !== 'object') continue;
             var type = String(item.type || '').toLowerCase();
+            var conditions = parentConditions.concat(schemaVisibilityConditions(item));
 
             if (type === 'letterhead') continue;
-            if (type === 'section') {
-                var nested = Array.isArray(item.items) ? flattenSchemaFields(item.items) : [];
+            if (type === 'section' || type === 'group') {
+                var sectionKey = trim(item.field_key || '');
+                if (item.optional && sectionKey !== '') {
+                    result.push({ field_key: sectionKey, type: 'boolean', required: false, options: [], conditions: conditions });
+                    conditions = conditions.concat([{ field_key: sectionKey, operator: 'checked', default: !!item.enabled_by_default }]);
+                }
+                var nested = Array.isArray(item.items) ? flattenSchemaFields(item.items, conditions) : [];
                 for (var n = 0; n < nested.length; n += 1) result.push(nested[n]);
                 continue;
             }
 
             var fieldKey = trim(item.field_key || '');
-            if (fieldKey === '' || type === '') continue;
+            if (fieldKey === '' || type === '' || inArray(type, ['page_break', 'payment_data', 'static_text', 'article_list', 'menu_list'])) continue;
+            if (item.optional) {
+                var activationKey = fieldKey + '__enabled';
+                result.push({ field_key: activationKey, type: 'boolean', required: false, options: [], conditions: conditions });
+                conditions = conditions.concat([{ field_key: activationKey, operator: 'checked', default: !!item.enabled_by_default }]);
+            }
 
             result.push({
                 field_key: fieldKey,
@@ -4030,13 +4723,66 @@
                 min: item.min,
                 max: item.max,
                 decimals: item.decimals,
+                items: Array.isArray(item.items) ? item.items : [],
+                conditions: conditions,
             });
         }
 
         return result;
     }
 
+    function schemaVisibilityConditions(item) {
+        var fieldKey = trim(String(item && item.visibility_field_key || ''));
+        if (fieldKey === '') return [];
+        return [{
+            field_key: fieldKey,
+            operator: String(item.visibility_operator || 'equals'),
+            value: String(item.visibility_value == null ? '' : item.visibility_value),
+        }];
+    }
+
+    function schemaItemIsVisible(item, draft) {
+        return schemaConditionsSatisfied(schemaVisibilityConditions(item), draft);
+    }
+
+    function schemaConditionsSatisfied(conditions, draft) {
+        var rules = Array.isArray(conditions) ? conditions : [];
+        for (var i = 0; i < rules.length; i += 1) {
+            var rule = rules[i];
+            var operator = String(rule.operator || 'equals').toLowerCase();
+            var key = String(rule.field_key || '');
+            if ((operator === 'optional_enabled' || operator === 'optional_disabled') && !key.endsWith('__enabled')) key += '__enabled';
+            var hasValue = Object.prototype.hasOwnProperty.call(draft, key);
+            var value = hasValue ? draft[key] : undefined;
+            if (!hasValue && Object.prototype.hasOwnProperty.call(rule, 'default')) {
+                value = !!rule.default;
+                hasValue = true;
+            }
+            var values = Array.isArray(value) ? value.map(String) : [String(value == null ? '' : value)];
+            var expected = String(rule.value == null ? '' : rule.value);
+            var checked = hasValue && !!value && !(values.length === 1 && ['0', 'false', 'no', 'off', ''].indexOf(values[0].toLowerCase()) >= 0);
+            var nonEmpty = hasValue && values.length > 0 && values.some(function (entry) { return trim(entry) !== ''; });
+            var matches = true;
+            if (operator === 'checked' || operator === 'optional_enabled') matches = checked;
+            else if (operator === 'unchecked' || operator === 'optional_disabled') matches = !checked;
+            else if (operator === 'not_empty') matches = nonEmpty;
+            else if (operator === 'empty') matches = !nonEmpty;
+            else if (operator === 'contains') matches = values.some(function (entry) { return entry.indexOf(expected) >= 0; });
+            else if (operator === 'not_equals') matches = values.indexOf(expected) < 0;
+            else matches = values.indexOf(expected) >= 0;
+            if (!matches) return false;
+        }
+        return true;
+    }
+
+    function schemaFieldControlsVisibility(fieldKey) {
+        return flattenSchemaFields(currentTemplateSchema()).some(function (field) {
+            return (field.conditions || []).some(function (rule) { return rule.field_key === fieldKey; });
+        });
+    }
+
     function isEmptyNormalizedValue(type, value) {
+        if (type === 'boolean') return !value;
         if (type === 'checkbox_multiple') return !Array.isArray(value) || value.length === 0;
         if (value === null || value === undefined) return true;
         if (typeof value === 'string') return trim(value) === '';

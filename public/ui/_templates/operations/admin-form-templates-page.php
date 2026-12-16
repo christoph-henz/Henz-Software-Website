@@ -9,7 +9,7 @@ $csrfToken = (string) ($csrfToken ?? '');
 $templatesConfig = is_array($templatesConfig ?? null) ? $templatesConfig : [];
 $includeGlobalAdminModal = false;
 
-$extraHead = '<link rel="stylesheet" href="/ui/_assets/css/admin-form-templates.css" /><link rel="icon" type="image/svg+xml" href="/ui/_assets/images/favicon.png" />';
+$extraHead = '<link rel="stylesheet" href="/ui/_assets/css/admin-form-templates.css" /><link rel="icon" type="image/svg+xml" href="/ui/_assets/images/favicon.svg" />';
 $extraScripts = '<script>window.__ADMIN_TEMPLATES_CONFIG = ' . json_encode(
     $templatesConfig,
     JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT
@@ -20,11 +20,11 @@ ob_start();
 ?>
 <div class="admin-page-header admin-templates-header">
     <div>
-        <h1 class="admin-page-title">Sitzungsformulare</h1>
-        <p class="admin-page-subtitle">Verwalte Formularvorlagen für die Formularname. Erstelle, bearbeite und veröffentliche neue Versionen.</p>
+        <h1 class="admin-page-title">Formular- und Vertragsvorlagen</h1>
+        <p class="admin-page-subtitle">Formulare und Verträge mit versionierten, generisch erweiterbaren Feldern und Sektionen verwalten.</p>
     </div>
-    <button type="button" class="btn btn-primary btn-icon" id="btnCreateTemplate" aria-label="Neues Formular erstellen">
-        <span aria-hidden="true">+</span> Neues Formular
+    <button type="button" class="btn btn-primary btn-icon" id="btnCreateTemplate" aria-label="Neue Vorlage erstellen">
+        <span aria-hidden="true">+</span> Neue Vorlage
     </button>
 </div>
 
@@ -64,6 +64,7 @@ ob_start();
     </div>
 
     <!-- Templates List -->
+    <div id="templateDeepLinkNotice" class="templates-loading" role="alert" hidden></div>
     <div class="templates-list" id="templatesList">
         <div class="templates-loading" aria-live="polite">
             <span class="spinner"></span> Lade Formulare...
@@ -310,9 +311,10 @@ ob_start();
                             <button type="button" class="template-editor-palette-btn" data-field-type="radio">Radio</button>
                             <button type="button" class="template-editor-palette-btn" data-field-type="checkbox_single">Checkbox (einzeln)</button>
                             <button type="button" class="template-editor-palette-btn" data-field-type="checkbox_multiple">Checkbox (mehrfach)</button>
-                               <button type="button" class="template-editor-palette-btn" data-field-type="static_text">Reiner Text</button>
-                               <button type="button" class="template-editor-palette-btn" data-field-type="article_list">Artikel einblenden</button>
-                               <button type="button" class="template-editor-palette-btn" data-field-type="menu_list">Menüs einblenden</button>
+                            <button type="button" class="template-editor-palette-btn" data-field-type="repeater">Wiederholbare Liste</button>
+                            <button type="button" class="template-editor-palette-btn" data-field-type="static_text">Reiner Text</button>
+                            <button type="button" class="template-editor-palette-btn" data-field-type="payment_data">Zahlungsdaten</button>
+                            <button type="button" class="template-editor-palette-btn" data-field-type="page_break">Seitenumbruch</button>
                         </div>
                     </aside>
 
@@ -333,7 +335,7 @@ ob_start();
                                           rows="20"
                                           placeholder='[{"type": "section", "label": "Allgemein", "items": [{"field_key": "name", "type": "text", "label": "Name"}]}]'
                                           required></textarea>
-                                <small class="form-help">Unterstützt flache Felder und verschachtelte Sektionen. Mindestens ein Feld mit field_key und type ist erforderlich.</small>
+                                <small class="form-help">Unterstützt flache Felder, verschachtelte Sektionen/Gruppen und wiederholbare Listen. Mindestens ein Feld mit field_key und type ist erforderlich.</small>
                                 <span class="form-error" id="errorSchemaJson"></span>
                             </div>
                         </div>

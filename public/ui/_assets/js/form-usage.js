@@ -10,6 +10,7 @@
     const empty = document.querySelector('#formUsageEmpty');
     const status = document.querySelector('#formUsageStatus');
     const generateButton = document.querySelector('#formUsageGenerate');
+    let draft = {};
 
     const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({
         '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
@@ -31,8 +32,18 @@
     templateSelect.addEventListener('change', renderSelectedTemplate);
     clientNameInput.addEventListener('input', updateContextLine);
     form.addEventListener('submit', generatePdf);
+    form.addEventListener('change', (event) => {
+        const control = event.target.closest('[data-field-key]');
+        if (!control) return;
+        collectVisibleDraft();
+        const key = String(control.dataset.fieldKey || '');
+        if (key.endsWith('__enabled') || control.dataset.fieldType === 'boolean' || fieldControlsVisibility(key)) {
+            renderSelectedTemplate(true);
+        }
+    });
 
-    function renderSelectedTemplate() {
+    function renderSelectedTemplate(preserveDraft = false) {
+        if (!preserveDraft) draft = {};
         const template = selectedTemplate();
         form.hidden = !template;
         empty.hidden = Boolean(template);
@@ -65,21 +76,45 @@
     }
 
     function renderSchemaItem(item, depth) {
+        if (!item || !itemIsVisible(item, draft)) return '';
         const type = String(item.type || 'text').toLowerCase();
-        if (type === 'section') {
+        if (type === 'payment_data') {
+            const paymentSettings = config.payment_settings && typeof config.payment_settings === 'object' ? config.payment_settings : {};
+            const name = String(paymentSettings.bank_data_name || '').trim();
+            const iban = String(paymentSettings.bank_data_iban || '').trim();
+            const bic = String(paymentSettings.bank_data_bic || '').trim();
+            if (!name && !iban && !bic) return '';
+            return `<section class="form-usage-payment-data" style="width:100%;margin:0.75rem 0;text-align:center;line-height:1.55;"><strong>Zahlungsdaten:</strong>${name ? `<div>${escapeHtml(name)}</div>` : ''}${iban ? `<div>IBAN: ${escapeHtml(iban)}</div>` : ''}${bic ? `<div>BIC: ${escapeHtml(bic)}</div>` : ''}</section>`;
+        }
+        if (type === 'page_break') return '<div class="form-usage-page-break" style="border-top:2px dashed currentColor;border-bottom:2px dashed currentColor;padding:0.75rem;text-align:center;"><strong>Seitenumbruch</strong></div>';
+        if (type === 'section' || type === 'group') {
             const children = Array.isArray(item.items) ? item.items : [];
+            const key = String(item.field_key || '').trim();
+            const optional = Boolean(item.optional) && key !== '';
+            if (optional && !Object.prototype.hasOwnProperty.call(draft, key)) draft[key] = Boolean(item.enabled_by_default);
+            const enabled = !optional || Boolean(draft[key]);
             return `<section class="form-usage-section" style="--section-depth:${Math.min(depth, 4)}">
                 ${String(item.label || '').trim() ? `<h3>${escapeHtml(item.label)}</h3>` : ''}
                 ${item.description ? `<p class="form-usage-section-description">${escapeHtml(item.description)}</p>` : ''}
-                ${children.map((child) => renderSchemaItem(child, depth + 1)).join('')}
+                ${optional ? `<label class="form-usage-option"><input type="checkbox" data-field-key="${escapeHtml(key)}" data-field-type="boolean" ${enabled ? 'checked' : ''}><span>${escapeHtml(item.label || 'Sektion')} hinzufügen</span></label>` : ''}
+                ${enabled ? children.map((child) => renderSchemaItem(child, depth + 1)).join('') : ''}
             </section>`;
         }
 
         if (type === 'static_text') {
+            const key = String(item.field_key || '').trim();
+            const activationKey = key + '__enabled';
+            const optional = Boolean(item.optional);
+            if (optional && !Object.prototype.hasOwnProperty.call(draft, activationKey)) draft[activationKey] = Boolean(item.enabled_by_default);
+            const enabled = !optional || Boolean(draft[activationKey]);
+            const toggleLabel = String(item.toggle_label || item.content || item.label || 'Inhalt');
+            const activation = optional ? `<div><strong>${escapeHtml(toggleLabel)}</strong><label class="form-usage-option"><input type="checkbox" data-field-key="${escapeHtml(activationKey)}" data-field-type="boolean" ${enabled ? 'checked' : ''}><span>${escapeHtml(toggleLabel)}</span></label></div>` : '';
             const fontSize = clamp(item.font_size, 8, 120, 14);
             const alignment = ['left', 'center', 'right'].includes(item.alignment) ? item.alignment : 'left';
-            const style = `font-size:${fontSize}px;text-align:${alignment};${item.bold ? 'font-weight:700;' : ''}${item.italic ? 'font-style:italic;' : ''}${item.underline ? 'text-decoration:underline;' : ''}`;
-            return `<div class="form-usage-static-text" style="${style}">${escapeHtml(item.content || item.label || '').replace(/\n/g, '<br>')}</div>`;
+            const inline = String(item.flow || 'block') === 'inline';
+            const inlineWidth = clamp(item.inline_width, 5, 100, 25);
+            const style = `font-size:${fontSize}px;text-align:${alignment};${inline ? `display:inline-block;width:${inlineWidth}%;vertical-align:baseline;` : ''}${item.bold ? 'font-weight:700;' : ''}${item.italic ? 'font-style:italic;' : ''}${item.underline ? 'text-decoration:underline;' : ''}`;
+            return activation + (enabled ? `<${inline ? 'span' : 'div'} class="form-usage-static-text" style="${style}">${escapeHtml(item.content || item.label || '').replace(/\n/g, '<br>')}</${inline ? 'span' : 'div'}>` : '');
         }
 
         if (type === 'article_list' || type === 'menu_list') {
@@ -102,33 +137,45 @@
 
         const key = String(item.field_key || '').trim();
         if (!key) return '';
+        const activationKey = key + '__enabled';
+        const optional = Boolean(item.optional);
+        if (optional && !Object.prototype.hasOwnProperty.call(draft, activationKey)) draft[activationKey] = Boolean(item.enabled_by_default);
+        const enabled = !optional || Boolean(draft[activationKey]);
         const label = escapeHtml(item.label || key);
         const required = Boolean(item.required);
         const requiredMark = required ? ' <span aria-hidden="true">*</span>' : '';
         const name = escapeHtml(key);
         const placeholder = escapeHtml(item.placeholder || '');
+        const currentValue = draft[key];
         let control = '';
 
         if (type === 'radio' || type === 'checkbox_single' || type === 'checkbox_multiple' || type === 'select') {
             const options = Array.isArray(item.options) ? item.options : [];
             if (type === 'select') {
-                control = `<select id="form-field-${name}" name="${name}" data-field-key="${name}" data-field-type="select" ${required ? 'required' : ''}><option value="">Auswählen …</option>${options.map((option) => `<option value="${escapeHtml(option)}">${escapeHtml(option)}</option>`).join('')}</select>`;
+                control = `<select id="form-field-${name}" name="${name}" data-field-key="${name}" data-field-type="select" ${required ? 'required' : ''}><option value="">Auswählen …</option>${options.map((option) => `<option value="${escapeHtml(option)}" ${String(currentValue ?? '') === String(option) ? 'selected' : ''}>${escapeHtml(option)}</option>`).join('')}</select>`;
             } else {
                 const inputType = type === 'radio' ? 'radio' : 'checkbox';
                 const multiple = type === 'checkbox_multiple';
-                control = `<div class="form-usage-options">${options.map((option) => `<label><input type="${inputType}" name="${name}${multiple ? '[]' : ''}" value="${escapeHtml(option)}" data-field-key="${name}" data-field-type="${type}" ${required && type === 'radio' ? 'required' : ''}><span>${escapeHtml(option)}</span></label>`).join('')}</div>`;
+                const selected = Array.isArray(currentValue) ? currentValue.map(String) : [String(currentValue ?? '')];
+                control = `<div class="form-usage-options">${options.map((option) => `<label><input type="${inputType}" name="${name}${multiple ? '[]' : ''}" value="${escapeHtml(option)}" data-field-key="${name}" data-field-type="${type}" ${selected.includes(String(option)) ? 'checked' : ''} ${required && type === 'radio' ? 'required' : ''}><span>${escapeHtml(option)}</span></label>`).join('')}</div>`;
             }
         } else if (type === 'textarea') {
-            control = `<textarea id="form-field-${name}" name="${name}" data-field-key="${name}" data-field-type="textarea" placeholder="${placeholder}" ${required ? 'required' : ''}></textarea>`;
+            control = `<textarea id="form-field-${name}" name="${name}" data-field-key="${name}" data-field-type="textarea" placeholder="${placeholder}" ${required ? 'required' : ''}>${escapeHtml(currentValue ?? '')}</textarea>`;
         } else {
             const inputType = type === 'number' ? 'number' : 'text';
             const step = type === 'number' ? ' step="any" inputmode="decimal"' : (type === 'date' ? ' inputmode="numeric" placeholder="TT.MM.JJJJ"' : ` placeholder="${placeholder}"`);
-            control = `<input id="form-field-${name}" type="${inputType}" name="${name}" data-field-key="${name}" data-field-type="${escapeHtml(type)}"${step}${required ? ' required' : ''}>`;
+            control = `<input id="form-field-${name}" type="${inputType}" name="${name}" data-field-key="${name}" data-field-type="${escapeHtml(type)}" value="${escapeHtml(currentValue ?? '')}"${step}${required ? ' required' : ''}>`;
         }
 
-        return `<div class="form-usage-field${item.width === 'half' ? ' is-half' : ''}">
-            <label class="form-usage-label"${type !== 'radio' && type !== 'checkbox_single' && type !== 'checkbox_multiple' ? ` for="form-field-${name}"` : ''}>${label}${requiredMark}</label>
-            ${control}
+        const inline = String(item.flow || 'block') === 'inline';
+        const inlineWidth = clamp(item.inline_width, 5, 100, 25);
+        const alignment = ['left', 'center', 'right'].includes(item.alignment) ? item.alignment : 'left';
+        const textValueStyle = ['text', 'textarea', 'date'].includes(type) ? `${item.bold !== false ? 'font-weight:700;' : ''}${item.underline ? 'text-decoration:underline;' : ''}` : '';
+        const layoutStyle = `text-align:${alignment};${textValueStyle}${inline ? `display:inline-block;width:${inlineWidth}%;vertical-align:baseline;` : ''}`;
+        return `<div class="form-usage-field${item.width === 'half' && !inline ? ' is-half' : ''}" style="${layoutStyle}">
+            ${optional ? `<div><strong>${escapeHtml(item.toggle_label || item.label || key)}</strong><label class="form-usage-option"><input type="checkbox" data-field-key="${escapeHtml(activationKey)}" data-field-type="boolean" ${enabled ? 'checked' : ''}><span>${escapeHtml(item.toggle_label || item.label || key)}</span></label></div>` : ''}
+            ${!enabled ? '' : `${item.hide_label ? '' : `<label class="form-usage-label"${type !== 'radio' && type !== 'checkbox_single' && type !== 'checkbox_multiple' ? ` for="form-field-${name}"` : ''}>${label}${requiredMark}</label>`}
+            ${control}`}
             ${item.help_text ? `<small>${escapeHtml(item.help_text)}</small>` : ''}
             <span class="form-usage-field-error" data-field-error="${name}"></span>
         </div>`;
@@ -148,6 +195,10 @@
         });
         for (const [key, controls] of fields) {
             const type = controls[0].dataset.fieldType;
+            if (type !== 'boolean') {
+                const definition = findField(template.schema_json, key);
+                if (definition?.optional && !draft[key + '__enabled']) continue;
+            }
             if (type === 'checkbox_multiple') {
                 const selected = controls.filter((control) => control.checked).map((control) => control.value);
                 if (selected.length) values[key] = selected;
@@ -167,6 +218,8 @@
             } else if (type === 'radio') {
                 const selected = controls.find((control) => control.checked);
                 if (selected) values[key] = selected.value;
+            } else if (type === 'boolean') {
+                values[key] = Boolean(controls[0].checked);
             } else {
                 values[key] = controls[0].value;
             }
@@ -215,6 +268,52 @@
 
     function selectedTemplate() {
         return templates.find((template) => String(template.id) === templateSelect.value) || null;
+    }
+
+    function collectVisibleDraft() {
+        const grouped = new Map();
+        form.querySelectorAll('[data-field-key]').forEach((control) => {
+            const key = control.dataset.fieldKey;
+            if (!grouped.has(key)) grouped.set(key, []);
+            grouped.get(key).push(control);
+        });
+        grouped.forEach((controls, key) => {
+            const type = controls[0].dataset.fieldType;
+            if (type === 'checkbox_multiple') draft[key] = controls.filter((control) => control.checked).map((control) => control.value);
+            else if (type === 'checkbox_single' || type === 'radio') draft[key] = controls.find((control) => control.checked)?.value || '';
+            else if (type === 'boolean') draft[key] = Boolean(controls[0].checked);
+            else draft[key] = controls[0].value;
+        });
+    }
+
+    function fieldControlsVisibility(fieldKey) {
+        const template = selectedTemplate();
+        const walk = (items) => (Array.isArray(items) ? items : []).some((item) => {
+            if (!item || typeof item !== 'object') return false;
+            if (String(item.visibility_field_key || '') === String(fieldKey)) return true;
+            if (item.optional && String(item.field_key || '') === String(fieldKey)) return true;
+            return walk(item.items);
+        });
+        return walk(template?.schema_json || []);
+    }
+
+    function itemIsVisible(item, values) {
+        const operator = String(item.visibility_operator || 'equals').toLowerCase();
+        let key = String(item.visibility_field_key || '').trim();
+        if (!key) return true;
+        if ((operator === 'optional_enabled' || operator === 'optional_disabled') && !key.endsWith('__enabled')) key += '__enabled';
+        const value = values[key];
+        const entries = Array.isArray(value) ? value.map(String) : [String(value ?? '')];
+        const expected = String(item.visibility_value ?? '');
+        const nonEmpty = entries.some((entry) => entry.trim() !== '');
+        const checked = Array.isArray(value) ? nonEmpty : Boolean(value) && !['', '0', 'false', 'no', 'off'].includes(entries[0].toLowerCase());
+        if (operator === 'checked' || operator === 'optional_enabled') return checked;
+        if (operator === 'unchecked' || operator === 'optional_disabled') return !checked;
+        if (operator === 'not_empty') return nonEmpty;
+        if (operator === 'empty') return !nonEmpty;
+        if (operator === 'contains') return entries.some((entry) => entry.includes(expected));
+        if (operator === 'not_equals') return !entries.includes(expected);
+        return entries.includes(expected);
     }
 
     function updateContextLine() {

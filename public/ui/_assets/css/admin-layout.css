@@ -414,12 +414,19 @@ body.admin-page {
   border-radius: 8px;
   width: 32px;
   height: 32px;
+  min-width: 32px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
 }
 
 .admin-modal-close-btn svg {
+  display: block;
   width: 16px;
   height: 16px;
+  margin: 0;
 }
 
 .admin-users-header {

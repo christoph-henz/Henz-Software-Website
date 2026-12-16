@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Controllers\Operations;
 
+use App\Core\Database\Database;
 use App\Core\Http\Request;
 use App\Core\Http\Response;
 use App\Core\Security\CsrfTokenManager;
@@ -66,6 +67,7 @@ final class FormTemplatesPageController
         $config['open_editor_on_load'] = $openEditor;
         $config['initial_tab'] = $initialTab;
         $config['initial_editor_version_no'] = $initialEditorVersionNo;
+        $config['payment_settings'] = $this->loadPaymentSettings();
 
         return $this->render('admin-form-templates-page.php', [
             'pageTitle' => 'Formularverwaltung - Henz Software',
@@ -74,6 +76,23 @@ final class FormTemplatesPageController
             'csrfToken' => app(CsrfTokenManager::class)->token(),
             'templatesConfig' => $config,
         ]);
+    }
+
+    /** @return array<string, string> */
+    private function loadPaymentSettings(): array
+    {
+        try {
+            $pdo = app(Database::class)->connection();
+            $stmt = $pdo->prepare("SELECT `key`, `value` FROM settings WHERE `key` IN ('bank_data_name', 'bank_data_iban', 'bank_data_bic')");
+            $stmt->execute();
+            $settings = [];
+            foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+                $settings[(string) ($row['key'] ?? '')] = trim((string) ($row['value'] ?? ''));
+            }
+            return $settings;
+        } catch (\Throwable) {
+            return [];
+        }
     }
 
     private function renderError(int $code, string $title, string $message): Response
