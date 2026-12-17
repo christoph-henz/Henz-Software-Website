@@ -17,6 +17,7 @@ use App\Controllers\Api\V1\Admin\MediaController;
 use App\Controllers\Api\V1\Admin\GalleryController;
 use App\Controllers\Api\V1\Admin\PageMediaAssignmentController;
 use App\Controllers\Api\V1\Admin\AccountingAdminController;
+use App\Controllers\Api\V1\Admin\TaxExportAdminController;
 use App\Controllers\Api\V1\Internal\PaymentReminderCronController;
 use App\Core\Http\Request;
 use App\Core\Http\Response;
@@ -251,6 +252,15 @@ Router::group('/v1', function (RouterInstance $router): void {
         Router::post('/invoices/outgoing/sync-all', [AccountingAdminController::class, 'syncAllInvoices'])->name('api.v1.admin.accounting.invoices.sync_all');
         Router::post('/invoices/incoming', [AccountingAdminController::class, 'registerIncomingInvoice'])->name('api.v1.admin.accounting.invoices.incoming');
         Router::get('/audit/{entity_type}/{id}', [AccountingAdminController::class, 'auditLog'])->name('api.v1.admin.accounting.audit');
+        Router::get('/tax-exports', [TaxExportAdminController::class, 'history'])->name('api.v1.admin.accounting.tax_exports.history');
+        Router::get('/tax-exports/available-types', [TaxExportAdminController::class, 'availableTypes'])->name('api.v1.admin.accounting.tax_exports.types');
+        Router::get('/tax-exports/years', [TaxExportAdminController::class, 'years'])->name('api.v1.admin.accounting.tax_exports.years');
+        Router::get('/tax-exports/profile', [TaxExportAdminController::class, 'profile'])->name('api.v1.admin.accounting.tax_exports.profile');
+        Router::post('/tax-exports/profile', [TaxExportAdminController::class, 'saveProfile'])->name('api.v1.admin.accounting.tax_exports.profile.save');
+        Router::post('/tax-exports/{type}/validate', [TaxExportAdminController::class, 'validateExport'])->name('api.v1.admin.accounting.tax_exports.validate');
+        Router::post('/tax-exports/{type}/export', [TaxExportAdminController::class, 'export'])->name('api.v1.admin.accounting.tax_exports.export');
+        Router::get('/tax-exports/{id}', [TaxExportAdminController::class, 'show'])->name('api.v1.admin.accounting.tax_exports.show');
+        Router::get('/tax-exports/{id}/download', [TaxExportAdminController::class, 'download'])->name('api.v1.admin.accounting.tax_exports.download');
     }, ['admin_session']);
 
     Router::group('/admin/tickets', function (RouterInstance $router): void {

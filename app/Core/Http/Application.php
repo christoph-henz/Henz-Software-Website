@@ -81,15 +81,7 @@ final class Application
         try {
             $controller = $this->container->get($class);
         } catch (\Throwable $e) {
-            die(
-                get_class($e)
-                . "\n"
-                . $e->getMessage()
-                . "\n"
-                . $e->getFile()
-                . ':'
-                . $e->getLine()
-            );
+            throw $e;
         }
 
         $result = $controller->{$method}($request);

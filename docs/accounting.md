@@ -1,5 +1,9 @@
 # Buchhaltungsmodul
 
+Die Steuerexport-Architektur, offiziellen 2026-Quellen und bewusst nicht als
+amtlich behaupteten Ausgabewege sind in [elster-tax-exports.md](./elster-tax-exports.md)
+dokumentiert.
+
 ## Umfang
 
 Das Modul bildet aktuell EÜR-Buchungen nach tatsächlichem Zahlungszufluss bzw.

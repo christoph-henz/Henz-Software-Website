@@ -33,7 +33,8 @@
         "test:accounting": [
             "php tests/AccountingDomainTest.php",
             "php tests/AccountingPaymentIntegrationTest.php",
-            "php tests/AccountingUiSchemaTest.php"
+            "php tests/AccountingUiSchemaTest.php",
+            "php tests/TaxExportModuleTest.php"
         ]
     },
     "config": {

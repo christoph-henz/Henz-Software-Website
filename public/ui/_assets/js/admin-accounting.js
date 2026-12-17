@@ -23,6 +23,11 @@
         taxRates: [],
         templates: [],
         vouchers: [],
+        taxTypes: [],
+        taxProfile: null,
+        taxExports: [],
+        taxYears: [],
+        taxChartId: 0,
         eur: [],
         filters: {
             year: String(config.year || new Date().getFullYear()),
@@ -158,6 +163,42 @@
             state.taxRates = list(settingsResults[0].tax_rates, 'Steuersätze');
             state.templates = list(settingsResults[1].templates, 'Vorlagen');
         }
+        if (section === 'tax-exports') {
+            await loadTaxExportMeta();
+        }
+    }
+
+    async function loadTaxExportMeta() {
+        if (!state.taxChartId && state.charts.length) {
+            state.taxChartId = Number((state.charts.find(function (chart) { return Number(chart.is_active); }) || state.charts[0]).id);
+        }
+        var year = Number(state.filters.year);
+        var query = '?chart_id=' + encodeURIComponent(state.taxChartId) + '&year=' + encodeURIComponent(year);
+        var profileQuery = '?chart_id=' + encodeURIComponent(state.taxChartId);
+        var results = await Promise.all([
+            requestWithUrl(endpoint('tax_export_types') + query),
+            requestWithUrl(endpoint('tax_export_profile') + profileQuery),
+            request('tax_export_years'),
+            request('tax_exports')
+        ]);
+        state.taxTypes = list(results[0].types, 'Steuerarten');
+        state.taxProfile = results[1].profile || null;
+        state.taxYears = list(results[2].years, 'Steuerjahre');
+        state.taxExports = list(results[3].exports, 'Steuerexporte');
+    }
+
+    async function requestWithUrl(url) {
+        var response = await fetch(url, {
+            method: 'GET',
+            credentials: 'same-origin',
+            headers: { Accept: 'application/json' }
+        });
+        var body = {};
+        try { body = await response.json(); } catch (ignore) {}
+        if (!response.ok || !body.success) {
+            throw new Error(body.message || 'Anfrage fehlgeschlagen.');
+        }
+        return body.data || {};
     }
 
     function byId(rows) {
@@ -1588,6 +1629,239 @@
         });
     }
 
+    function taxExportsView() {
+            var year = Number(state.filters.year);
+            var chartOptions = state.charts.map(function (chart) {
+                return '<option value="' + Number(chart.id) + '"' +
+                    (Number(chart.id) === Number(state.taxChartId) ? ' selected' : '') + '>' +
+                    escapeHtml(chart.code + ' · ' + chart.name) + '</option>';
+            }).join('');
+            var yearOptions = Array.from(new Set(state.taxYears.concat([year]))).sort(function (a, b) { return b - a; }).map(function (item) {
+                return '<option value="' + Number(item) + '"' + (Number(item) === year ? ' selected' : '') + '>' +
+                    Number(item) + '</option>';
+            }).join('');
+            view.innerHTML = '<div class="acc-toolbar"><div class="acc-filters">' +
+                '<label class="acc-field"><span class="acc-label">Kontenrahmen</span><select class="acc-select" id="taxExportChart">' +
+                    chartOptions + '</select></label>' +
+                '<label class="acc-field"><span class="acc-label">Steuerjahr</span><select class="acc-select" id="taxExportYear">' +
+                    yearOptions + '</select></label></div>' +
+                (canManage ? '<button class="acc-btn acc-btn--secondary" id="taxProfileEdit">Steuerliche Stammdaten</button>' : '') +
+                '</div><div class="acc-alert acc-alert--warning" style="margin-bottom:1rem">Die Exporte sind Vorbereitungsdateien. Eine erfolgreiche technische Prüfung ist keine steuerliche Vollständigkeitsbestätigung und keine Übermittlung an ELSTER.</div>' +
+                '<div class="acc-grid acc-grid--kpi">' + state.taxTypes.map(function (type) {
+                    return '<article class="acc-card"><div class="acc-card__header"><h2 class="acc-card__title">' +
+                        escapeHtml(type.label) + '</h2><span class="acc-badge ' +
+                        (type.enabled ? 'acc-badge--success' : 'acc-badge--danger') + '">' +
+                        (type.enabled ? 'Verfügbar' : 'Deaktiviert') + '</span></div>' +
+                        '<p class="acc-muted">' + escapeHtml(type.disabled_reason || (
+                            type.xml_official ? 'Offizielle XML-Version konfiguriert.' : 'XML: interner strukturierter Datenaustausch.'
+                        )) + '</p><p class="acc-muted">' + escapeHtml(
+                            type.pdf_official ? 'Amtlicher PDF-Vordruck konfiguriert.' : 'PDF: markierte Vorbereitungsunterlage.'
+                        ) + '</p>' + (canManage
+                            ? '<button class="acc-btn acc-btn--primary acc-btn--small" type="button" data-tax-type="' +
+                                escapeHtml(type.type) + '"' + (type.enabled ? '' : ' disabled') + '>Validieren & exportieren</button>'
+                            : '<span class="acc-badge">Nur Lesen</span>') + '</article>';
+                }).join('') + '</div><section class="acc-table-card" style="margin-top:1rem"><div class="acc-card__header" style="padding:1rem 1rem 0">' +
+                '<h2 class="acc-card__title">Exporthistorie</h2><span class="acc-card__meta">' + state.taxExports.length + ' Exporte</span></div>' +
+                (state.taxExports.length ? '<div class="acc-table-scroll"><table class="acc-table"><thead><tr><th>Zeitpunkt</th><th>Steuerart</th><th>Jahr</th><th>Format</th><th>Status</th><th>Version</th><th>Aktion</th></tr></thead><tbody>' +
+                    state.taxExports.map(function (item) {
+                        return '<tr><td>' + escapeHtml(dateLabel(item.created_at) + ' ' + String(item.created_at).slice(11, 16)) +
+                            '</td><td>' + escapeHtml(item.tax_type) + '</td><td>' + Number(item.tax_year) + '</td><td>' +
+                            escapeHtml(item.export_format) + '</td><td>' + statusBadge(item.status === 'CREATED' ? 'POSTED' : item.status) +
+                            '</td><td>' + escapeHtml(item.schema_version || item.form_version || 'Arbeitsversion') +
+                            '</td><td><a class="acc-btn acc-btn--secondary acc-btn--small" href="' +
+                            endpoint('tax_export_download', { id: item.id }) + '">Download</a></td></tr>';
+                    }).join('') + '</tbody></table></div>' : emptyState('Noch keine Exporte', 'Validiere und exportiere zuerst eine Steuerart.')) +
+                '</section>';
+            document.getElementById('taxExportChart').addEventListener('change', async function () {
+                state.taxChartId = Number(this.value);
+                await loadTaxExportMeta();
+                taxExportsView();
+            });
+            document.getElementById('taxExportYear').addEventListener('change', async function () {
+                state.filters.year = this.value;
+                await loadTaxExportMeta();
+                taxExportsView();
+            });
+            var profileButton = document.getElementById('taxProfileEdit');
+            if (profileButton) profileButton.addEventListener('click', editTaxProfile);
+            view.querySelectorAll('[data-tax-type]').forEach(function (button) {
+                button.addEventListener('click', function () { taxExportDialog(button.dataset.taxType); });
+            });
+        }
+
+        function editTaxProfile() {
+            var profile = state.taxProfile || {};
+            var body = '<div class="acc-modal-grid">' +
+                modalInputValue('taxpayerName', 'Name des Steuerpflichtigen', profile.taxpayer_name) +
+                modalInputValue('legalForm', 'Rechtsform', profile.legal_form) +
+                selectField('profitMethod', 'Gewinnermittlungsart', '<option value="EUR">EÜR</option><option value="BALANCE">Bilanz</option>', profile.profit_determination || 'EUR') +
+                modalInputValue('taxNumber', 'Steuernummer', profile.tax_number) +
+                modalInputValue('vatId', 'USt-IdNr.', profile.vat_id) +
+                modalInputValue('taxOffice', 'Finanzamt', profile.tax_office) +
+                modalInputValue('taxStreet', 'Straße', profile.street) +
+                modalInputValue('taxPostalCode', 'PLZ', profile.postal_code) +
+                modalInputValue('taxCity', 'Ort', profile.city) +
+                modalInputValue('taxMunicipality', 'Gemeinde', profile.municipality) +
+                selectField('ustvaCycle', 'UStVA-Zyklus', '<option value="NONE">Keine Voranmeldungspflicht</option><option value="MONTHLY">Monatlich</option><option value="QUARTERLY">Vierteljährlich</option><option value="ANNUAL">Jährlich</option>', profile.ustva_cycle || 'NONE') +
+                modalInputValue('tradeAllowance', 'Gewerbesteuerlicher Freibetrag', profile.trade_tax_allowance) +
+                modalInputValue('tradeAdditionRate', 'Steuermesszahl (dezimal)', profile.trade_tax_addition_rate) +
+                modalInputValue('municipalityRate', 'Hebesatz % (nur Prognose)', profile.municipality_trade_tax_rate) +
+                '</div>';
+            adminOpenModal('Steuerliche Stammdaten', body, { type: 'form', buttons: [
+                { label: 'Speichern', variant: 'primary', onClick: async function () {
+                    try {
+                        await request('tax_export_profile', { method: 'POST', body: {
+                            chart_of_accounts_id: state.taxChartId,
+                            taxpayer_name: document.getElementById('taxpayerName').value.trim(),
+                            legal_form: document.getElementById('legalForm').value.trim(),
+                            profit_determination: document.getElementById('profitMethod').value,
+                            tax_number: document.getElementById('taxNumber').value.trim(),
+                            vat_id: document.getElementById('vatId').value.trim(),
+                            tax_office: document.getElementById('taxOffice').value.trim(),
+                            street: document.getElementById('taxStreet').value.trim(),
+                            postal_code: document.getElementById('taxPostalCode').value.trim(),
+                            city: document.getElementById('taxCity').value.trim(),
+                            municipality: document.getElementById('taxMunicipality').value.trim(),
+                            ustva_cycle: document.getElementById('ustvaCycle').value,
+                            trade_tax_allowance: document.getElementById('tradeAllowance').value || null,
+                            trade_tax_addition_rate: document.getElementById('tradeAdditionRate').value || null,
+                            municipality_trade_tax_rate: document.getElementById('municipalityRate').value || null
+                        } });
+                        adminCloseModal(); notify('success', 'Steuerliche Stammdaten gespeichert.');
+                        await reload();
+                    } catch (error) { notify('error', error.message); }
+                } },
+                { label: 'Abbrechen', variant: 'secondary', onClick: adminCloseModal }
+            ] });
+        }
+
+        function modalInputValue(id, label, value) {
+            return '<label class="acc-field"><span class="acc-label">' + escapeHtml(label) +
+                '</span><input class="acc-input" id="' + id + '" value="' + escapeHtml(value || '') + '"></label>';
+        }
+
+        async function taxExportDialog(type) {
+            var year = Number(state.filters.year);
+            var periods = state.periods.filter(function (item) {
+                return Number(item.year) === year && Number(item.chart_of_accounts_id) === Number(state.taxChartId);
+            });
+            var selections = taxPeriodSelections(type, periods);
+            var body = '<div class="acc-field"><label class="acc-label" for="taxPeriodSelection">Periode</label>' +
+                '<select class="acc-select" id="taxPeriodSelection">' + selections.map(function (selection) {
+                    return '<option value="' + escapeHtml(selection.value) + '">' + escapeHtml(selection.label) + '</option>';
+                }).join('') + '</select></div>' +
+                '<div id="taxValidationPreview" class="acc-alert" style="margin-top:.75rem">Klicke auf „Validieren“, um die Datenbasis und offenen Angaben zu prüfen.</div>';
+            adminOpenModal('Steuerexport ' + escapeHtml(type), body, { type: 'form', buttons: [
+                { label: 'Validieren', variant: 'secondary', onClick: async function () { await validateTaxExport(type); } },
+                { label: 'PDF erzeugen', variant: 'primary', onClick: async function () { await createTaxExport(type, 'PDF'); } },
+                { label: 'XML erzeugen', variant: 'primary', onClick: async function () { await createTaxExport(type, 'XML'); } },
+                { label: 'Schließen', variant: 'secondary', onClick: adminCloseModal }
+            ] });
+        }
+
+        function taxExportPayload(type) {
+            var selection = document.getElementById('taxPeriodSelection').value.split('|');
+            return {
+                chart_id: state.taxChartId,
+                tax_year: Number(state.filters.year),
+                from: selection[0],
+                to: selection[1],
+                tax_type: type
+            };
+        }
+
+        function taxPeriodSelections(type, periods) {
+            var values = [];
+            periods.forEach(function (period) {
+                var start = String(period.start_date);
+                var end = String(period.end_date);
+                var fullLabel = 'Geschäftsperiode ' + dateLabel(start) + ' – ' + dateLabel(end);
+                if (type !== 'USTVA') {
+                    values.push({ value: start + '|' + end, label: fullLabel });
+                    return;
+                }
+                var cycle = String((state.taxProfile && state.taxProfile.ustva_cycle) || 'QUARTERLY');
+                if (cycle === 'ANNUAL') {
+                    values.push({ value: start + '|' + end, label: fullLabel + ' · Jahres-UStVA' });
+                    return;
+                }
+                var step = cycle === 'MONTHLY' ? 1 : 3;
+                var cursor = new Date(start + 'T00:00:00');
+                var periodEnd = new Date(end + 'T23:59:59');
+                while (cursor <= periodEnd) {
+                    var segmentStart = new Date(cursor);
+                    var segmentEnd = new Date(segmentStart.getFullYear(), segmentStart.getMonth() + step, 0);
+                    if (segmentEnd > periodEnd) segmentEnd = new Date(periodEnd);
+                    values.push({
+                        value: formatIsoDate(segmentStart) + '|' + formatIsoDate(segmentEnd),
+                        label: (step === 1
+                            ? segmentStart.toLocaleDateString('de-DE', { month: 'long', year: 'numeric' })
+                            : 'Q' + (Math.floor(segmentStart.getMonth() / 3) + 1) + ' ' + segmentStart.getFullYear()) +
+                            ' · ' + dateLabel(formatIsoDate(segmentStart)) + ' – ' + dateLabel(formatIsoDate(segmentEnd))
+                    });
+                    cursor = new Date(segmentEnd.getFullYear(), segmentEnd.getMonth() + 1, 1);
+                }
+            });
+            if (!values.length) {
+                var fallbackYear = Number(state.filters.year);
+                values.push({
+                    value: fallbackYear + '-01-01|' + fallbackYear + '-12-31',
+                    label: 'Kalenderjahr ' + fallbackYear
+                });
+            }
+            return values;
+        }
+
+        function formatIsoDate(date) {
+            return date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0') +
+                '-' + String(date.getDate()).padStart(2, '0');
+        }
+
+        async function validateTaxExport(type) {
+            var preview = document.getElementById('taxValidationPreview');
+            preview.textContent = 'Daten werden geprüft…';
+            try {
+                var data = await request('tax_export_validate', {
+                    method: 'POST', replacements: { type: type }, body: taxExportPayload(type)
+                });
+                preview.innerHTML = validationHtml(data);
+            } catch (error) { preview.textContent = error.message; }
+        }
+
+        async function createTaxExport(type, format) {
+            try {
+                var payload = taxExportPayload(type);
+                payload.format = format;
+                var data = await request('tax_export_create', {
+                    method: 'POST', replacements: { type: type }, body: payload
+                });
+                adminCloseModal();
+                notify('success', format + '-Export wurde erstellt. Es erfolgte keine Übermittlung.');
+                if (data.export && data.export.id) {
+                    window.open(endpoint('tax_export_download', { id: data.export.id }), '_blank', 'noopener');
+                }
+                await reload();
+            } catch (error) { notify('error', error.message); }
+        }
+
+        function validationHtml(data) {
+            var rows = (data.validations || []).map(function (item) {
+                var css = item.severity === 'ERROR' ? 'acc-negative' : item.severity === 'WARNING' ? 'acc-warning' : 'acc-muted';
+                return '<li class="' + css + '"><strong>' + escapeHtml(item.severity) + ':</strong> ' +
+                    escapeHtml(item.message) + (item.field_reference ? ' <span class="acc-muted">[' +
+                        escapeHtml(item.field_reference) + ']</span>' : '') + '</li>';
+            }).join('');
+            var values = Object.keys(data.preview || {}).map(function (key) {
+                var value = data.preview[key];
+                if (typeof value === 'object' && value !== null) return '';
+                return '<tr><th>' + escapeHtml(key) + '</th><td class="acc-money">' +
+                    escapeHtml(String(key).endsWith('_minor') ? money(Number(value) / 100) : value) + '</td></tr>';
+            }).join('');
+            return '<p><strong>' + (data.can_export ? 'Export technisch möglich.' : 'Export durch Fehler blockiert.') +
+                '</strong></p><table class="acc-table">' + values + '</table><ul style="margin:.75rem 0 0;padding-left:1.1rem">' +
+                rows + '</ul>';
+    }
+
     function editVatRegime(chartId) {
         var chart = state.charts.find(function (item) { return Number(item.id) === chartId; });
         if (!chart) return;
@@ -1661,6 +1935,7 @@
             case 'periods': periodsView(); break;
             case 'vouchers': vouchersView(); break;
             case 'euer': eurView(); break;
+            case 'tax-exports': taxExportsView(); break;
             case 'settings': settingsView(); break;
             default: view.innerHTML = emptyState('Bereich nicht verfügbar', 'Dieser Buchhaltungsbereich ist nicht freigeschaltet.');
         }

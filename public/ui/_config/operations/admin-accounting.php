@@ -30,6 +30,13 @@ return [
         'incoming_invoices' => '/v1/admin/accounting/invoices/incoming',
         'eur_report' => '/v1/admin/accounting/reports/eur',
         'audit' => '/v1/admin/accounting/audit/{entity_type}/{id}',
+        'tax_export_types' => '/v1/admin/accounting/tax-exports/available-types',
+        'tax_export_years' => '/v1/admin/accounting/tax-exports/years',
+        'tax_export_profile' => '/v1/admin/accounting/tax-exports/profile',
+        'tax_exports' => '/v1/admin/accounting/tax-exports',
+        'tax_export_validate' => '/v1/admin/accounting/tax-exports/{type}/validate',
+        'tax_export_create' => '/v1/admin/accounting/tax-exports/{type}/export',
+        'tax_export_download' => '/v1/admin/accounting/tax-exports/{id}/download',
     ],
     'sections' => [
         ['key' => 'dashboard', 'label' => 'Übersicht', 'href' => '/finance/accounting'],
@@ -41,6 +48,7 @@ return [
         ['key' => 'periods', 'label' => 'Perioden', 'href' => '/finance/accounting/periods'],
         ['key' => 'vouchers', 'label' => 'Belege', 'href' => '/finance/accounting/vouchers'],
         ['key' => 'euer', 'label' => 'EÜR', 'href' => '/finance/accounting/euer'],
+        ['key' => 'tax-exports', 'label' => 'Steuererklärungen', 'href' => '/finance/accounting/tax-exports'],
         ['key' => 'settings', 'label' => 'Einstellungen', 'href' => '/finance/accounting/settings'],
     ],
 ];

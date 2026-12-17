@@ -116,6 +116,7 @@ Router::group('', function (): void {
     Router::get('/finance/accounting/periods', [FinanceAccountingPageController::class, 'index'])->name('admin.finance.accounting.periods');
     Router::get('/finance/accounting/vouchers', [FinanceAccountingPageController::class, 'index'])->name('admin.finance.accounting.vouchers');
     Router::get('/finance/accounting/euer', [FinanceAccountingPageController::class, 'index'])->name('admin.finance.accounting.euer');
+    Router::get('/finance/accounting/tax-exports', [FinanceAccountingPageController::class, 'index'])->name('admin.finance.accounting.tax_exports');
     Router::get('/finance/accounting/settings', [FinanceAccountingPageController::class, 'index'])->name('admin.finance.accounting.settings');
     Router::get('/calendar', [CalendarPageController::class, 'index'])->name('admin.calendar.index');
     Router::get('/dashboard/appointments', [AppointmentAdminController::class, 'index'])->name('admin.dashboard.appointments.index');

@@ -16,6 +16,7 @@ $activeTitle = [
     'periods' => 'Buchungsperioden',
     'vouchers' => 'Buchungsbelege',
     'euer' => 'Einnahmen-Überschuss-Rechnung',
+    'tax-exports' => 'Steuererklärungen / ELSTER-Exporte',
     'settings' => 'Buchhaltungseinstellungen',
 ][$section] ?? 'Buchhaltung';
 
