@@ -21,7 +21,7 @@ use Throwable;
 
 final class FormRecordService
 {
-    private const USE_FORMS_PERMISSION = 'use_form_templates_for_clients';
+    private const USE_FORMS_PERMISSION = 'form_template.use_for_clients';
 
     public function __construct(
         private readonly Database $db,

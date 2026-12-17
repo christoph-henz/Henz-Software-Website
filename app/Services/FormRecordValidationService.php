@@ -18,6 +18,7 @@ final class FormRecordValidationService
     public function validateAndNormalizePayload(array $payload, array $schema, string $timezone, bool $requireRequiredFields): array
     {
         $fields = $this->flattenSchemaFields($schema);
+        $displayFieldKeys = $this->flattenDisplayFieldKeys($schema);
         $errors = [];
         $normalized = [];
 
@@ -26,8 +27,20 @@ final class FormRecordValidationService
                 continue;
             }
 
+            if (isset($displayFieldKeys[$fieldKey])) {
+                continue;
+            }
+
             if (!isset($fields[$fieldKey])) {
                 $errors[$fieldKey][] = 'field is not part of schema_json';
+                continue;
+            }
+
+            if (!$this->conditionsSatisfied($fields[$fieldKey]['conditions'] ?? [], $payload)) {
+                continue;
+            }
+
+            if (!((bool) ($fields[$fieldKey]['required'] ?? false)) && $this->isEmptyValue($fields[$fieldKey], $value)) {
                 continue;
             }
 
@@ -43,6 +56,9 @@ final class FormRecordValidationService
 
         if ($requireRequiredFields) {
             foreach ($fields as $fieldKey => $definition) {
+                if (!$this->conditionsSatisfied($definition['conditions'] ?? [], $payload)) {
+                    continue;
+                }
                 $required = (bool) ($definition['required'] ?? false);
                 if (!$required) {
                     continue;
@@ -65,7 +81,7 @@ final class FormRecordValidationService
      * @param array<int, mixed> $schema
      * @return array<string, array<string, mixed>>
      */
-    public function flattenSchemaFields(array $schema): array
+    public function flattenSchemaFields(array $schema, array $inheritedConditions = []): array
     {
         $fields = [];
 
@@ -75,21 +91,66 @@ final class FormRecordValidationService
             }
 
             $type = strtolower(trim((string) ($item['type'] ?? '')));
-            if ($type === 'section') {
+            $conditions = array_merge($inheritedConditions, $this->visibilityConditions($item));
+            if (in_array($type, ['section', 'group'], true)) {
+                $sectionKey = trim((string) ($item['field_key'] ?? ''));
+                if (!empty($item['optional']) && $sectionKey !== '') {
+                    $fields[$sectionKey] = [
+                        'field_key' => $sectionKey,
+                        'type' => 'boolean',
+                        'required' => false,
+                        'options' => [],
+                        'conditions' => $conditions,
+                    ];
+                    $conditions[] = [
+                        'field_key' => $sectionKey,
+                        'operator' => 'checked',
+                        'value' => '',
+                        'default' => (bool) ($item['enabled_by_default'] ?? false),
+                    ];
+                }
+
                 $children = $item['items'] ?? null;
                 if (is_array($children)) {
-                    $fields = array_merge($fields, $this->flattenSchemaFields($children));
+                    $fields = array_merge($fields, $this->flattenSchemaFields($children, $conditions));
                 }
                 continue;
             }
 
-            if ($type === 'letterhead') {
+            $fieldKey = trim((string) ($item['field_key'] ?? ''));
+            if ($type === 'static_text' && !empty($item['optional']) && $fieldKey !== '') {
+                $activationKey = $fieldKey . '__enabled';
+                $fields[$activationKey] = [
+                    'field_key' => $activationKey,
+                    'type' => 'boolean',
+                    'required' => false,
+                    'options' => [],
+                    'conditions' => $conditions,
+                ];
+            }
+
+            if (in_array($type, ['letterhead', 'static_text', 'payment_data', 'page_break', 'article_list', 'menu_list'], true)) {
+                continue;
+            }
+            if ($fieldKey === '' || $type === '') {
                 continue;
             }
 
-            $fieldKey = trim((string) ($item['field_key'] ?? ''));
-            if ($fieldKey === '' || $type === '') {
-                continue;
+            $activationKey = $fieldKey . '__enabled';
+            if (!empty($item['optional'])) {
+                $fields[$activationKey] = [
+                    'field_key' => $activationKey,
+                    'type' => 'boolean',
+                    'required' => false,
+                    'options' => [],
+                    'conditions' => $conditions,
+                ];
+                $conditions[] = [
+                    'field_key' => $activationKey,
+                    'operator' => 'checked',
+                    'value' => '',
+                    'default' => (bool) ($item['enabled_by_default'] ?? false),
+                ];
             }
 
             $fields[$fieldKey] = [
@@ -100,11 +161,34 @@ final class FormRecordValidationService
                 'min' => $item['min'] ?? null,
                 'max' => $item['max'] ?? null,
                 'decimals' => $item['decimals'] ?? null,
-                'visibility_rules' => $item['visibility_rules'] ?? null,
+                'conditions' => $conditions,
+                'items' => is_array($item['items'] ?? null) ? $item['items'] : [],
+                'min_items' => $item['min_items'] ?? null,
+                'max_items' => $item['max_items'] ?? null,
             ];
         }
 
         return $fields;
+    }
+
+    /** @return array<string, true> */
+    private function flattenDisplayFieldKeys(array $schema): array
+    {
+        $keys = [];
+        foreach ($schema as $item) {
+            if (!is_array($item)) {
+                continue;
+            }
+            $type = strtolower(trim((string) ($item['type'] ?? '')));
+            $fieldKey = trim((string) ($item['field_key'] ?? ''));
+            if ($type === 'page_break' && $fieldKey !== '') {
+                $keys[$fieldKey] = true;
+            }
+            if (is_array($item['items'] ?? null)) {
+                $keys = array_merge($keys, $this->flattenDisplayFieldKeys($item['items']));
+            }
+        }
+        return $keys;
     }
 
     /**
@@ -122,8 +206,142 @@ final class FormRecordValidationService
             'date' => $this->normalizeDate($value, $timezone, $errors),
             'radio', 'checkbox_single', 'select' => $this->normalizeSingleOption($value, $definition, $errors),
             'checkbox_multiple' => $this->normalizeMultiOption($value, $definition, $errors),
+            'boolean' => $this->normalizeBoolean($value, $errors),
+            'repeater' => $this->normalizeRepeater($value, $definition, $timezone, $errors),
             default => $value,
         };
+    }
+
+    /** @return array<int, array<string, mixed>> */
+    private function visibilityConditions(array $item): array
+    {
+        $rules = [];
+        $fieldKey = trim((string) ($item['visibility_field_key'] ?? ''));
+        if ($fieldKey !== '') {
+            $rules[] = [
+                'field_key' => $fieldKey,
+                'operator' => strtolower(trim((string) ($item['visibility_operator'] ?? 'equals'))),
+                'value' => $item['visibility_value'] ?? '',
+            ];
+        }
+
+        $legacyRules = $item['visibility_rules'] ?? [];
+        if (is_array($legacyRules)) {
+            $legacyRules = array_is_list($legacyRules) ? $legacyRules : [$legacyRules];
+            foreach ($legacyRules as $rule) {
+                if (!is_array($rule) || trim((string) ($rule['field_key'] ?? '')) === '') {
+                    continue;
+                }
+                $rules[] = [
+                    'field_key' => trim((string) $rule['field_key']),
+                    'operator' => strtolower(trim((string) ($rule['operator'] ?? 'equals'))),
+                    'value' => $rule['value'] ?? '',
+                ];
+            }
+        }
+
+        return $rules;
+    }
+
+    /** @param array<int, array<string, mixed>> $conditions @param array<string, mixed> $payload */
+    private function conditionsSatisfied(array $conditions, array $payload): bool
+    {
+        foreach ($conditions as $condition) {
+            $fieldKey = trim((string) ($condition['field_key'] ?? ''));
+            if ($fieldKey === '') {
+                continue;
+            }
+
+            $hasValue = array_key_exists($fieldKey, $payload);
+            $value = $hasValue ? $payload[$fieldKey] : null;
+            $operator = strtolower(trim((string) ($condition['operator'] ?? 'equals')));
+            if (in_array($operator, ['optional_enabled', 'optional_disabled'], true) && !str_ends_with($fieldKey, '__enabled')) {
+                $fieldKey .= '__enabled';
+                $hasValue = array_key_exists($fieldKey, $payload);
+                $value = $hasValue ? $payload[$fieldKey] : null;
+            }
+            $expected = (string) ($condition['value'] ?? '');
+            if (!$hasValue && array_key_exists('default', $condition)) {
+                $value = (bool) $condition['default'];
+                $hasValue = true;
+            }
+
+            $values = is_array($value) ? array_map('strval', $value) : [(string) $value];
+            $nonEmpty = $hasValue && $values !== [''] && $values !== [];
+            $checked = $hasValue && (is_bool($value) ? $value : !in_array(strtolower(trim((string) (is_array($value) ? '' : $value))), ['', '0', 'false', 'no', 'off'], true));
+            $matches = match ($operator) {
+                'checked', 'optional_enabled' => $checked,
+                'unchecked', 'optional_disabled' => !$checked,
+                'not_empty' => $nonEmpty,
+                'empty' => !$nonEmpty,
+                'contains' => array_filter($values, static fn (string $current): bool => str_contains($current, $expected)) !== [],
+                'not_equals' => !in_array($expected, $values, true),
+                default => in_array($expected, $values, true),
+            };
+
+            if (!$matches) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /** @param array<int, string> $errors */
+    private function normalizeBoolean(mixed $value, array &$errors): bool
+    {
+        if (is_bool($value)) {
+            return $value;
+        }
+        $normalized = strtolower(trim((string) $value));
+        if (in_array($normalized, ['1', 'true', 'yes', 'on'], true)) {
+            return true;
+        }
+        if (in_array($normalized, ['', '0', 'false', 'no', 'off'], true)) {
+            return false;
+        }
+
+        $errors[] = 'must be a boolean';
+        return false;
+    }
+
+    /** @param array<string, mixed> $definition @param array<int, string> $errors */
+    private function normalizeRepeater(mixed $value, array $definition, string $timezone, array &$errors): array
+    {
+        if (!is_array($value) || !array_is_list($value)) {
+            $errors[] = 'must be a list';
+            return [];
+        }
+
+        $minItems = max(0, (int) ($definition['min_items'] ?? 0));
+        $maxItems = max(0, (int) ($definition['max_items'] ?? 0));
+        if (count($value) < $minItems) {
+            $errors[] = 'must contain at least ' . $minItems . ' items';
+        }
+        if ($maxItems > 0 && count($value) > $maxItems) {
+            $errors[] = 'must contain at most ' . $maxItems . ' items';
+        }
+
+        $children = is_array($definition['items'] ?? null) ? $definition['items'] : [];
+        $normalized = [];
+        foreach ($value as $index => $row) {
+            if (!is_array($row)) {
+                $errors[] = 'item ' . ($index + 1) . ' must be an object';
+                continue;
+            }
+
+            try {
+                $normalized[] = $this->validateAndNormalizePayload($row, $children, $timezone, true);
+            } catch (ValidationHttpException $exception) {
+                foreach ($exception->errors() as $fieldErrors) {
+                    foreach ((array) $fieldErrors as $fieldError) {
+                        $errors[] = 'item ' . ($index + 1) . ': ' . (string) $fieldError;
+                    }
+                }
+            }
+        }
+
+        return $normalized;
     }
 
     /** @param array<int, string> $errors */
@@ -218,17 +436,24 @@ final class FormRecordValidationService
         }
 
         $zone = new DateTimeZone($timezone);
+        $format = 'd.m.Y';
         $candidate = DateTimeImmutable::createFromFormat('!d.m.Y H:i', $input, $zone);
-        if ($candidate === false) {
+        if ($candidate !== false) {
+            $format = 'd.m.Y H:i';
+        } else {
             $candidate = DateTimeImmutable::createFromFormat('!d.m.Y', $input, $zone);
+        }
+        if ($candidate === false) {
+            $candidate = DateTimeImmutable::createFromFormat('!Y-m-d', $input, $zone);
+            $format = 'Y-m-d';
         }
 
         if ($candidate === false) {
-            $errors[] = 'invalid date format, expected dd.mm.yyyy or dd.mm.yyyy hh:mm';
+            $errors[] = 'invalid date format, expected yyyy-mm-dd, dd.mm.yyyy or dd.mm.yyyy hh:mm';
             return null;
         }
 
-        $formatCheck = $candidate->format(str_contains($input, ' ') ? 'd.m.Y H:i' : 'd.m.Y');
+        $formatCheck = $candidate->format($format);
         if ($formatCheck !== $input) {
             $errors[] = 'invalid date value';
             return null;
@@ -305,7 +530,7 @@ final class FormRecordValidationService
     private function isEmptyValue(array $definition, mixed $value): bool
     {
         $type = (string) ($definition['type'] ?? 'text');
-        if ($type === 'checkbox_multiple') {
+        if (in_array($type, ['checkbox_multiple', 'repeater'], true)) {
             return !is_array($value) || $value === [];
         }
 
@@ -326,8 +551,11 @@ final class FormRecordValidationService
             return (float) $value;
         }
 
-        if (is_string($value) && is_numeric(trim($value))) {
-            return (float) trim($value);
+        if (is_string($value)) {
+            $normalized = str_replace(',', '.', trim($value));
+            if (is_numeric($normalized)) {
+                return (float) $normalized;
+            }
         }
 
         return null;

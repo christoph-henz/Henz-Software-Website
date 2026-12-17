@@ -75,6 +75,7 @@ return [
         'ticket_update' => '/tickets/data/{ticket_id}',
         'ticket_protocol_create' => '/tickets/data/{ticket_id}/protocols',
         'packages' => '/clients/data/{id}/packages',
+        'contract_templates' => '/clients/data/contract-templates',
         'contracts' => '/clients/data/{id}/contracts',
         'contracts_create' => '/clients/data/{id}/contracts',
         'contracts_upload' => '/clients/data/{id}/contracts/upload',

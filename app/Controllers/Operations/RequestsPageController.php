@@ -7,7 +7,7 @@ namespace App\Controllers\Operations;
 use App\Core\Http\Request;
 use App\Core\Http\Response;
 use App\Core\Security\CsrfTokenManager;
-use App\Core\Support\PermissionBits;
+use App\Core\Support\Authorization;
 
 final class RequestsPageController
 {
@@ -28,12 +28,9 @@ final class RequestsPageController
         $sessionKey = (string) config('admin.session_key', 'admin_user');
         $adminUser = is_array($session[$sessionKey] ?? null) ? $session[$sessionKey] : [];
 
-        $roleMask = (int) ($adminUser['role_mask'] ?? 0);
-        $viewBit = PermissionBits::resolve('view_clients', 8);
-        $manageBit = PermissionBits::resolve('manage_clients', 16);
-
-        $canView = (($roleMask & $viewBit) !== 0) || (($roleMask & $manageBit) !== 0);
-        $canManage = (($roleMask & $manageBit) !== 0);
+        $permissions = is_array($adminUser['permissions'] ?? null) ? $adminUser['permissions'] : [];
+        $canView = Authorization::check($permissions, 'client.view');
+        $canManage = Authorization::check($permissions, 'client.manage');
 
         if (!$canView) {
             return Response::json([

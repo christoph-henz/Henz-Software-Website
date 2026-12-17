@@ -8,16 +8,12 @@ use App\Controllers\Api\BaseApiController;
 use App\Core\Database\Database;
 use App\Core\Http\Request;
 use App\Core\Http\Response;
-use App\Core\Support\PermissionBits;
 use App\Services\ClientFieldEncryptionService;
 use DateTimeImmutable;
 use Throwable;
 
 final class ProjectAdminController extends BaseApiController
 {
-    private const VIEW_PROJECTS_BIT = 256;
-    private const MANAGE_PROJECTS_BIT = 512;
-    private const MANAGE_ADMIN_SETTINGS_BIT = 2048;
     private const PROJECT_TEST_ATTACHMENT_BASE_PATH = 'storage/media/secure/project-tests';
 
     /** @var array<string, string> */
@@ -1188,26 +1184,12 @@ final class ProjectAdminController extends BaseApiController
 
     private function canManageProjects(Request $request): bool
     {
-        $sessionKey = (string) config('admin.session_key', 'operations_user');
-        $adminUser = $request->session()[$sessionKey] ?? [];
-        $roleMask = (int) ($adminUser['role_mask'] ?? 0);
-        $bit = PermissionBits::resolve('manage_projects', self::MANAGE_PROJECTS_BIT);
-
-        return ($roleMask & $bit) !== 0;
+        return $this->hasPermission($request, 'project.manage');
     }
 
     private function canViewProjects(Request $request): bool
     {
-        $sessionKey = (string) config('admin.session_key', 'operations_user');
-        $adminUser = $request->session()[$sessionKey] ?? [];
-        $roleMask = (int) ($adminUser['role_mask'] ?? 0);
-        $viewBit = PermissionBits::resolve('view_projects', self::VIEW_PROJECTS_BIT);
-
-        if (($roleMask & $viewBit) !== 0) {
-            return true;
-        }
-
-        return $this->canManageProjects($request);
+        return $this->hasPermission($request, 'project.view');
     }
 
     /** @param mixed $raw */

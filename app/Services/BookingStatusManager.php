@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace App\Services;
 
-use App\Core\Support\PermissionBits;
-
 /**
  * BookingStatusManager
  *
@@ -51,18 +49,6 @@ final class BookingStatusManager
         $allowed = self::getAllowedTransitions();
 
         return isset($allowed[$fromStatus]) && in_array($toStatus, $allowed[$fromStatus], true);
-    }
-
-    /**
-     * Check if user can revert a booking status (admin-only permission check)
-     *
-     * @param int $userRoleMask Admin user's role mask with permission bits
-     */
-    public static function canRevertStatus(int $userRoleMask): bool
-    {
-        $requiredMask = PermissionBits::resolve('revert_booking_status', 4);
-
-        return ($userRoleMask & $requiredMask) !== 0;
     }
 
     /**

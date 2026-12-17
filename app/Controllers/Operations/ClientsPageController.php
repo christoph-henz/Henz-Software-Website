@@ -7,14 +7,9 @@ namespace App\Controllers\Operations;
 use App\Core\Http\Request;
 use App\Core\Http\Response;
 use App\Core\Security\CsrfTokenManager;
-use App\Core\Support\PermissionBits;
+use App\Core\Support\Authorization;
 final class ClientsPageController
 {
-    private const VIEW_CLIENTS_BIT = 8;
-    private const MANAGE_CLIENTS_BIT = 16;
-    private const USE_FORM_TEMPLATES_FOR_CLIENTS_BIT = 32768;
-    private const VIEW_PROJECTS_BIT = 32;
-
     public function index(Request $request): Response
     {
         return $this->renderPage($request, null, 'list');
@@ -41,16 +36,11 @@ final class ClientsPageController
         $sessionKey = (string) config('admin.session_key', 'admin_user');
         $adminUser = is_array($session[$sessionKey] ?? null) ? $session[$sessionKey] : [];
 
-        $roleMask = (int) ($adminUser['role_mask'] ?? 0);
-        $viewBit = PermissionBits::resolve('view_clients', self::VIEW_CLIENTS_BIT);
-        $manageBit = PermissionBits::resolve('manage_clients', self::MANAGE_CLIENTS_BIT);
-        $useFormsBit = PermissionBits::resolve('use_form_templates_for_clients', self::USE_FORM_TEMPLATES_FOR_CLIENTS_BIT);
-        $viewProjectsBit = PermissionBits::resolve('view_projects', self::VIEW_PROJECTS_BIT);
-
-        $canView = (($roleMask & $viewBit) !== 0) || (($roleMask & $manageBit) !== 0);
-        $canManage = ($roleMask & $manageBit) !== 0;
-        $canUseFormTemplates = ($roleMask & $useFormsBit) !== 0;
-        $canViewProjects = ($roleMask & $viewProjectsBit) !== 0;
+        $permissions = is_array($adminUser['permissions'] ?? null) ? $adminUser['permissions'] : [];
+        $canView = Authorization::check($permissions, 'client.view');
+        $canManage = Authorization::check($permissions, 'client.manage');
+        $canUseFormTemplates = Authorization::check($permissions, 'form_template.use_for_clients');
+        $canViewProjects = Authorization::check($permissions, 'project.view');
 
         if (!$canView) {
             return $this->renderError(403, 'Zugriff verweigert', 'Ihre Rolle berechtigt nicht zur Clientverwaltung.');

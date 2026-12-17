@@ -2,21 +2,43 @@
 
 declare(strict_types=1);
 
+use App\Core\Support\Authorization;
+
 /**
  * Admin sidebar navigation.
  *
  * Expected in scope (inherited from admin-layout.php):
- *   $adminUser  (array)  – session user, must contain 'role_mask' (int)
+ *   $adminUser  (array)  - session user with permission slugs
  *
  * Reads nav config from public/ui/_config/admin-navigation.php.
- * Filters items by permission_bit against $adminUser['role_mask'].
+ * Filters items against the session user's permission slugs.
  * Marks the active item using the current request path.
  */
 
 $_navConfig = require base_path('public/ui/_config/operations/admin-navigation.php');
 
 $_currentPath = (string) (parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?? '/');
-$_roleMask    = (int) ($adminUser['role_mask'] ?? 0);
+$_grantedPermissions = is_array($adminUser['permissions'] ?? null)
+    ? $adminUser['permissions']
+    : [];
+
+if (!function_exists('_adminNavHasPermission')) {
+    function _adminNavHasPermission(array $item, array $granted): bool
+    {
+        $required = $item['permission'] ?? null;
+        if ($required === null || $required === '') {
+            return true;
+        }
+
+        foreach ((array) $required as $permission) {
+            if (Authorization::check($granted, (string) $permission)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+}
 
 if (!function_exists('_adminNavIsActive')) {
     function _adminNavIsActive(array $item, string $path): bool
@@ -63,15 +85,14 @@ if (!function_exists('_adminIcon')) {
 }
 
 if (!function_exists('_adminRenderNavItems')) {
-    function _adminRenderNavItems(array $items, string $currentPath, int $roleMask, int $depth = 0): void
+    function _adminRenderNavItems(array $items, string $currentPath, array $granted, int $depth = 0): void
     {
         foreach ($items as $item) {
             if (!is_array($item)) {
                 continue;
             }
 
-            $requiredBit = (int) ($item['permission_bit'] ?? 0);
-            if ($requiredBit !== 0 && ($roleMask & $requiredBit) === 0) {
+            if (!_adminNavHasPermission($item, $granted)) {
                 continue;
             }
 
@@ -89,8 +110,7 @@ if (!function_exists('_adminRenderNavItems')) {
                         continue;
                     }
 
-                    $childRequiredBit = (int) ($child['permission_bit'] ?? 0);
-                    if ($childRequiredBit !== 0 && ($roleMask & $childRequiredBit) === 0) {
+                    if (!_adminNavHasPermission($child, $granted)) {
                         continue;
                     }
 
@@ -120,12 +140,15 @@ if (!function_exists('_adminRenderNavItems')) {
                 echo '<button type="button" class="' . $itemClasses . ' admin-sidebar-nav-toggle" role="listitem" aria-expanded="' . ($isActive ? 'true' : 'false') . '">';
                 echo '<span class="admin-sidebar-icon" aria-hidden="true">' . _adminIcon($icon) . '</span>';
                 echo '<span>' . $label . '</span>';
+                if ($hrefRaw === '/clients') {
+                    echo '<span class="admin-badge admin-badge--warning admin-sidebar-item-badge" id="adminSidebarClientsBadge" data-badge-group="clients" hidden aria-hidden="true">!</span>';
+                }
                 echo '<span class="admin-sidebar-caret" aria-hidden="true">';
                 echo '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>';
                 echo '</span>';
                 echo '</button>';
                 echo '<div class="admin-sidebar-nav-children" role="list">';
-                _adminRenderNavItems($visibleChildren, $currentPath, $roleMask, $depth + 1);
+                _adminRenderNavItems($visibleChildren, $currentPath, $granted, $depth + 1);
                 echo '</div>';
                 echo '</div>';
                 continue;
@@ -137,8 +160,10 @@ if (!function_exists('_adminRenderNavItems')) {
 
             if ($hrefRaw === '/requests') {
                 echo '<span class="admin-badge admin-badge--warning admin-sidebar-item-badge" id="adminSidebarRequestsBadge" hidden aria-hidden="true">!</span>';
-            } elseif ($hrefRaw === '/bookings') {
+            } elseif ($hrefRaw === '/bookings' || $hrefRaw === '/appointments') {
                 echo '<span class="admin-badge admin-badge--warning admin-sidebar-item-badge" id="adminSidebarBookingsBadge" hidden aria-hidden="true">!</span>';
+            } elseif ($hrefRaw === '/tickets') {
+                echo '<span class="admin-badge admin-badge--warning admin-sidebar-item-badge" id="adminSidebarTicketsBadge" hidden aria-hidden="true">!</span>';
             }
 
             echo '</a>';
@@ -157,7 +182,7 @@ if (!function_exists('_adminRenderNavItems')) {
     </a>
 
     <div class="admin-sidebar-nav" role="list">
-        <?php _adminRenderNavItems($_navConfig, $_currentPath, $_roleMask); ?>
+        <?php _adminRenderNavItems($_navConfig, $_currentPath, $_grantedPermissions); ?>
     </div>
 
 </nav>

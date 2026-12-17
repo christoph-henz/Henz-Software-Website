@@ -10,14 +10,11 @@ use App\Core\Http\Response;
 use App\Services\ClientFieldEncryptionService;
 use App\Services\BookingStatusManager;
 use App\Services\EmailAutomationService;
-use App\Core\Support\PermissionBits;
 use DateTimeImmutable;
 use DateTimeZone;
 
 final class AppointmentStatusController extends BaseApiController
 {
-    private const MANAGE_BOOKINGS_MASK = 2;
-
     /**
      * PATCH /v1/admin/appointments/{id}/status
      *
@@ -98,7 +95,7 @@ final class AppointmentStatusController extends BaseApiController
 
             $updatedBooking = $this->fetchBooking($id);
             $paymentMailClientId = (int) (($updatedBooking['client_id'] ?? $booking['client_id']) ?? 0);
-            app(EmailAutomationService::class)->dispatch('booking.payment_received', [
+            app(EmailAutomationService::class)->dispatch('invoice.payment_received', [
                 'booking_id' => $id,
                 'client_id' => $paymentMailClientId,
             ]);
@@ -206,7 +203,7 @@ final class AppointmentStatusController extends BaseApiController
             $updateData['cancelled_at'] = null;
             $updateData['cancellation_reason'] = $reason !== '' ? $reason : null;
         } elseif ($newStatus === 'pending') {
-            if (!BookingStatusManager::canRevertStatus($this->getUserRoleMask($request))) {
+            if (!$this->hasPermission($request, 'booking.manage')) {
                 return $this->fail('Forbidden', 403, [
                     'permission' => ['revert_booking_status_required'],
                 ]);
@@ -251,15 +248,26 @@ final class AppointmentStatusController extends BaseApiController
         ]);
 
         $updatedBooking = $this->fetchBooking($id);
-        if ($newStatus === 'cancelled') {
-            app(EmailAutomationService::class)->dispatch('booking.canceled', [
+        $mailClientId = (int) (($updatedBooking['client_id'] ?? $booking['client_id']) ?? 0);
+        if ($newStatus === 'confirmed' && $currentStatus === 'pending') {
+            app(EmailAutomationService::class)->dispatch('appointment.accepted', [
                 'booking_id' => $id,
-                'client_id' => (int) (($updatedBooking['client_id'] ?? $booking['client_id']) ?? 0),
+                'client_id' => $mailClientId,
+            ]);
+        } elseif ($newStatus === 'cancelled' && $currentStatus === 'pending') {
+            app(EmailAutomationService::class)->dispatch('appointment.rejected', [
+                'booking_id' => $id,
+                'client_id' => $mailClientId,
+            ]);
+        } elseif ($newStatus === 'cancelled') {
+            app(EmailAutomationService::class)->dispatch('appointment.canceled', [
+                'booking_id' => $id,
+                'client_id' => $mailClientId,
             ]);
         } elseif ($newStatus === 'no_show') {
-            app(EmailAutomationService::class)->dispatch('booking.no_show', [
+            app(EmailAutomationService::class)->dispatch('appointment.no_show', [
                 'booking_id' => $id,
-                'client_id' => (int) (($updatedBooking['client_id'] ?? $booking['client_id']) ?? 0),
+                'client_id' => $mailClientId,
             ]);
         }
 
@@ -410,31 +418,7 @@ final class AppointmentStatusController extends BaseApiController
 
     private function canManageBookings(Request $request): bool
     {
-        $session = $request->session();
-        $sessionKey = (string) config('admin.session_key', 'admin_user');
-        $adminUser = $session[$sessionKey] ?? null;
-
-        if (!is_array($adminUser)) {
-            return false;
-        }
-
-        $roleMask = (int) ($adminUser['role_mask'] ?? 0);
-        $requiredMask = PermissionBits::resolve('manage_bookings', self::MANAGE_BOOKINGS_MASK);
-
-        return ($roleMask & $requiredMask) !== 0;
-    }
-
-    private function getUserRoleMask(Request $request): int
-    {
-        $session = $request->session();
-        $sessionKey = (string) config('admin.session_key', 'admin_user');
-        $adminUser = $session[$sessionKey] ?? null;
-
-        if (!is_array($adminUser)) {
-            return 0;
-        }
-
-        return (int) ($adminUser['role_mask'] ?? 0);
+        return $this->hasPermission($request, 'booking.manage');
     }
 
     private function getUserId(Request $request): ?int

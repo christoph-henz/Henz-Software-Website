@@ -13,13 +13,9 @@ use App\Core\Http\Response;
 use App\Services\EncryptionService;
 use App\Services\SessionAttachmentService;
 use App\Services\SessionRecordService;
-use App\Core\Support\PermissionBits;
 
 final class FormRecordAdminController extends BaseApiController
 {
-    private const USE_FORM_TEMPLATES_FOR_CLIENTS_BIT = 32768;
-    private const MANAGE_FORM_TEMPLATES_BIT = 16384;
-    private const MANAGE_CLIENTS_BIT = 16;
     private const DEFAULT_MAX_FILE_SIZE_MB = 5;
     private const ATTACHMENT_STORAGE_PATH = 'storage/media/secure/form-appendum';
     private const ATTACHMENT_CHUNK_TEMP_PATH = 'storage/media/secure/form-appendum/_chunks';
@@ -872,20 +868,12 @@ final class FormRecordAdminController extends BaseApiController
 
     private function canUseTemplatesForClients(Request $request): bool
     {
-        $adminUser = $this->adminUser($request);
-        $roleMask = (int) ($adminUser['role_mask'] ?? 0);
-        $requiredMask = PermissionBits::resolve('use_form_templates_for_clients', self::USE_FORM_TEMPLATES_FOR_CLIENTS_BIT);
-
-        return ($roleMask & $requiredMask) !== 0;
+        return $this->hasPermission($request, 'form_template.use_for_clients');
     }
 
     private function canManageClients(Request $request): bool
     {
-        $adminUser = $this->adminUser($request);
-        $roleMask = (int) ($adminUser['role_mask'] ?? 0);
-        $requiredMask = PermissionBits::resolve('manage_clients', self::MANAGE_CLIENTS_BIT);
-
-        return ($roleMask & $requiredMask) !== 0;
+        return $this->hasPermission($request, 'client.manage');
     }
 
     private function canAccessRecordListAndAttachments(Request $request): bool
@@ -895,12 +883,7 @@ final class FormRecordAdminController extends BaseApiController
 
     private function canFinalizeRecords(Request $request): bool
     {
-        $adminUser = $this->adminUser($request);
-        $roleMask = (int) ($adminUser['role_mask'] ?? 0);
-        $useMask = PermissionBits::resolve('use_form_templates_for_clients', self::USE_FORM_TEMPLATES_FOR_CLIENTS_BIT);
-        $manageMask = PermissionBits::resolve('manage_form_templates', self::MANAGE_FORM_TEMPLATES_BIT);
-
-        return (($roleMask & $useMask) !== 0) || (($roleMask & $manageMask) !== 0);
+        return $this->canUseTemplatesForClients($request) || $this->hasPermission($request, 'form_template.manage');
     }
 
     /** @return array<string, mixed> */

@@ -140,36 +140,119 @@ if (!function_exists('site_url')) {
 if (!function_exists('page_media_slot_url')) {
     function page_media_slot_url(string $pageKey, string $sectionKey, string $slotKey, string $fallback = ''): string
     {
+        $images = page_media_slot_images($pageKey, $sectionKey, $slotKey);
+        return $images[0]['url'] ?? $fallback;
+    }
+}
+
+if (!function_exists('page_media_slot_images')) {
+    /** @return array<int, array{url:string,alt_text:string}> */
+    function page_media_slot_images(string $pageKey, string $sectionKey, string $slotKey): array
+    {
+        return page_media_slot($pageKey, $sectionKey, $slotKey)['images'];
+    }
+}
+
+if (!function_exists('page_media_slot')) {
+    /** @return array{type:string,images:array<int,array{url:string,alt_text:string}>,mode:string,interval:int,transition:string} */
+    function page_media_slot(string $pageKey, string $sectionKey, string $slotKey): array
+    {
+        $media = ['type' => 'image', 'images' => [], 'mode' => 'manual', 'interval' => 5, 'transition' => 'none'];
         try {
             $assignment = db('page_media_assignments')
                 ->where('page_key', $pageKey)
                 ->where('section_key', $sectionKey)
                 ->where('slot_key', $slotKey)
-                ->where('asset_id', 0, '>')
-                ->select(['asset_id'])
+                ->select(['asset_id', 'gallery_id'])
                 ->orderBy('sort_order', 'ASC')
+                ->orderBy('id', 'ASC')
                 ->first();
 
             $assetId = (int) ($assignment['asset_id'] ?? 0);
-            if ($assetId <= 0) {
-                return $fallback;
+            $galleryId = (int) ($assignment['gallery_id'] ?? 0);
+            if ($galleryId > 0) {
+                $media['type'] = 'gallery';
+                $gallery = db('media_galleries')->where('id', $galleryId)->where('is_active', 1)->first();
+                if (!$gallery) {
+                    return $media;
+                }
+                $media['mode'] = (string) ($gallery['slideshow_mode'] ?? 'both');
+                $media['interval'] = (int) ($gallery['slideshow_interval_seconds'] ?? 5);
+                $media['transition'] = (string) ($gallery['slideshow_transition'] ?? 'none');
+                $assets = db('media_gallery_items')
+                    ->join('media_assets', 'media_gallery_items.asset_id', '=', 'media_assets.id')
+                    ->where('media_gallery_items.gallery_id', $galleryId)
+                    ->where('media_assets.is_active', 1)
+                    ->select(['media_assets.filename', 'media_assets.alt_text'])
+                    ->orderBy('media_gallery_items.sort_order', 'ASC')
+                    ->orderBy('media_gallery_items.id', 'ASC')
+                    ->get();
+            } elseif ($assetId > 0) {
+                $assets = db('media_assets')->where('id', $assetId)->where('is_active', 1)
+                    ->select(['filename', 'alt_text'])->get();
+            } else {
+                return $media;
             }
 
-            $asset = db('media_assets')
-                ->where('id', $assetId)
-                ->where('is_active', 1)
-                ->select(['filename'])
-                ->first();
-
-            $filename = (string) ($asset['filename'] ?? '');
-            if ($filename === '') {
-                return $fallback;
+            $images = [];
+            foreach ($assets as $asset) {
+                $filename = (string) ($asset['filename'] ?? '');
+                if ($filename !== '') {
+                    $images[] = ['url' => media_asset_public_url($filename), 'alt_text' => (string) ($asset['alt_text'] ?? '')];
+                }
             }
-
-            return media_asset_public_url($filename);
-        } catch (Throwable) {
-            return $fallback;
+            $media['images'] = $images;
+            return $media;
+        } catch (Throwable $error) {
+            error_log('Media slot resolution: ' . $error->getMessage());
+            return $media;
         }
+    }
+}
+
+if (!function_exists('render_media_slot')) {
+    function render_media_slot(array $slot, string $alt = '', string $class = '', string $loading = 'lazy'): bool
+    {
+        $media = page_media_slot($slot['page'], $slot['section'], $slot['slot']);
+        if ($media['images'] === [] && !empty($slot['fallback'])) {
+            $media['type'] = 'image';
+            $media['images'][] = ['url' => $slot['fallback'], 'alt_text' => $alt];
+        }
+        if ($media['images'] === []) {
+            return false;
+        }
+        static $assetsIncluded = false;
+        if (!$assetsIncluded) {
+            echo '<link rel="stylesheet" href="/ui/_assets/css/media-slot.css">';
+            echo '<script src="/ui/_assets/js/media-slot.js" defer></script>';
+            $assetsIncluded = true;
+        }
+        require base_path('public/ui/_partials/media-slot.php');
+        return true;
+    }
+}
+
+if (!function_exists('render_site_banner')) {
+    /** @param array{enabled: bool, title: string, text: string, variant?: string} $banner */
+    function render_site_banner(array $banner): bool
+    {
+        if (($banner['enabled'] ?? false) !== true) {
+            return false;
+        }
+        $title = trim((string) ($banner['title'] ?? ''));
+        $text = trim((string) ($banner['text'] ?? ''));
+        $variant = (string) ($banner['variant'] ?? 'notice');
+        if ($title === '' || $text === '' || !in_array($variant, ['notice', 'info'], true)) {
+            throw new InvalidArgumentException('A site banner requires a title, text and a valid variant.');
+        }
+        static $assetsIncluded = false;
+        if (!$assetsIncluded) {
+            echo '<link rel="stylesheet" href="/ui/_assets/css/site-banner.css?v='
+                . filemtime(base_path('public/ui/_assets/css/site-banner.css')) . '">';
+            $assetsIncluded = true;
+        }
+        require base_path('public/ui/_partials/site-banner.php');
+        return true;
     }
 }
 
@@ -366,9 +449,9 @@ if (!function_exists('project_page_default_payload')) {
                 'title' => $title,
                 'title_accent' => '',
                 'lead' => $description,
-                'primary_cta' => $projectUrl !== '' ? ['label' => 'Projekt besuchen', 'href' => $projectUrl] : ['label' => 'Zurueck zu Referenzen', 'href' => '/#referenzen'],
+                'primary_cta' => $projectUrl !== '' ? ['label' => 'Projekt besuchen', 'href' => $projectUrl] : ['label' => 'Zurück zu Referenzen', 'href' => '/#referenzen'],
                 'main_image_alt' => $title,
-                'detail_slug' => 'projektueberblick',
+                'detail_slug' => 'projektüberblick',
                 'detail_title' => 'Projekt',
                 'detail_accent' => 'im Einsatz',
                 'detail_body' => $description,

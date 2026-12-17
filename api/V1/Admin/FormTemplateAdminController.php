@@ -10,14 +10,12 @@ use App\Core\Exceptions\NotFoundHttpException;
 use App\Core\Exceptions\ValidationHttpException;
 use App\Core\Http\Request;
 use App\Core\Http\Response;
-use App\Core\Support\PermissionBits;
 use App\Repositories\SessionAuditRepository;
 use App\Services\FormTemplateService;
 use App\Services\FormTemplatePdfService;
 
 final class FormTemplateAdminController extends BaseApiController
 {
-    private const MANAGE_FORM_TEMPLATES_BIT = 16384;
 
     public function index(Request $request): Response
     {
@@ -344,11 +342,7 @@ final class FormTemplateAdminController extends BaseApiController
 
     private function canManageTemplates(Request $request): bool
     {
-        $adminUser = $this->adminUser($request);
-        $roleMask = (int) ($adminUser['role_mask'] ?? 0);
-        $requiredMask = PermissionBits::resolve('manage_form_templates', self::MANAGE_FORM_TEMPLATES_BIT);
-
-        return ($roleMask & $requiredMask) !== 0;
+        return $this->hasPermission($request, 'form_template.manage');
     }
 
     /** @return array<string, mixed> */

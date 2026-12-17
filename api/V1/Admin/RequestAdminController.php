@@ -11,7 +11,6 @@ use App\Core\Http\Response;
 use App\Services\ClientFieldEncryptionService;
 use App\Services\EmailAutomationService;
 use App\Services\PackageBookingManager;
-use App\Core\Support\PermissionBits;
 use DateTimeImmutable;
 use DateTimeZone;
 use RuntimeException;
@@ -260,13 +259,16 @@ final class RequestAdminController extends BaseApiController
             $updatedRow['booking_id'] = $result['booking_id'] ?? ($updatedRow['booking_id'] ?? null);
         }
 
-        $paymentAutomationEnabled = filter_var(
-            (string) config('mail.payment.automation_enabled', false),
-            FILTER_VALIDATE_BOOL
-        ) === true;
+        if ($newStatus === 'accepted') {
+            app(EmailAutomationService::class)->dispatch('appointment.accepted', [
+                'request_id' => $id,
+                'booking_id' => (int) ($result['booking_id'] ?? 0),
+                'client_id' => (int) ($row['client_id'] ?? 0),
+            ]);
+        }
 
-        if (!($newStatus === 'accepted' && $paymentAutomationEnabled)) {
-            app(EmailAutomationService::class)->dispatch('request.' . $newStatus, [
+        if ($newStatus === 'rejected') {
+            app(EmailAutomationService::class)->dispatch('appointment.rejected', [
                 'request_id' => $id,
                 'booking_id' => (int) ($result['booking_id'] ?? 0),
                 'client_id' => (int) ($row['client_id'] ?? 0),
@@ -793,42 +795,17 @@ final class RequestAdminController extends BaseApiController
 
     private function canEditRequests(Request $request): bool
     {
-        $adminUser = $this->resolveAdminUserFromSession($request);
-        if (!is_array($adminUser)) {
-            return false;
-        }
-
-        $roleMask = (int) ($adminUser['role_mask'] ?? 0);
-        $requiredMask = PermissionBits::resolve('manage_clients', 16);
-
-        return ($roleMask & $requiredMask) !== 0;
+        return $this->hasPermission($request, 'client.manage');
     }
 
     private function canViewRequests(Request $request): bool
     {
-        $adminUser = $this->resolveAdminUserFromSession($request);
-        if (!is_array($adminUser)) {
-            return false;
-        }
-
-        $roleMask = (int) ($adminUser['role_mask'] ?? 0);
-        $viewMask = PermissionBits::resolve('view_clients', 8);
-        $manageMask = PermissionBits::resolve('manage_clients', 16);
-
-        return ($roleMask & ($viewMask | $manageMask)) !== 0;
+        return $this->hasPermission($request, 'client.view');
     }
 
     private function canManageBookings(Request $request): bool
     {
-        $adminUser = $this->resolveAdminUserFromSession($request);
-        if (!is_array($adminUser)) {
-            return false;
-        }
-
-        $roleMask = (int) ($adminUser['role_mask'] ?? 0);
-        $requiredMask = PermissionBits::resolve('manage_bookings', 2);
-
-        return ($roleMask & $requiredMask) !== 0;
+        return $this->hasPermission($request, 'booking.manage');
     }
 
     /**

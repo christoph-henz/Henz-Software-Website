@@ -8,7 +8,6 @@ use App\Controllers\Api\BaseApiController;
 use App\Core\Database\Database;
 use App\Core\Http\Request;
 use App\Core\Http\Response;
-use App\Core\Support\PermissionBits;
 use DateTimeImmutable;
 use DateTimeZone;
 use PDO;
@@ -16,8 +15,6 @@ use Throwable;
 
 final class AvailabilityAdminController extends BaseApiController
 {
-    private const VIEW_APPOINTMENTS_BIT = 1;
-    private const MANAGE_APPOINTMENTS_BIT = 2;
     private const BERLIN_TIMEZONE = 'Europe/Berlin';
     /** @var array<string, bool> */
     private array $appointmentColumnAvailability = [];
@@ -107,8 +104,8 @@ final class AvailabilityAdminController extends BaseApiController
             'max_appointments_per_day' => 'Maximale Anzahl Termine pro Tag (0 = unbegrenzt)',
             'appointments_min_hours_notice' => 'Mindestvorlaufzeit in Stunden',
             'appointments_advance_days' => 'Maximale Vorausplanung in Tagen',
-            'appointments_day_start_hour' => 'Frueheste Stunde fuer Tagesansicht',
-            'appointments_day_end_hour' => 'Spaeteste Stunde fuer Tagesansicht',
+            'appointments_day_start_hour' => 'Früheste Stunde für Tagesansicht',
+            'appointments_day_end_hour' => 'Späteste Stunde für Tagesansicht',
             'cancellation_hours_notice' => 'Stornofrist in Stunden vor Termin',
             'reminder_hours_before' => 'Erinnerung in Stunden vor Termin',
         ];
@@ -450,23 +447,12 @@ final class AvailabilityAdminController extends BaseApiController
 
     private function canViewAvailability(Request $request): bool
     {
-        $adminUser = $this->adminUser($request);
-        $roleMask = (int) ($adminUser['role_mask'] ?? 0);
-
-        $viewBit = PermissionBits::resolve('view_appointments', self::VIEW_APPOINTMENTS_BIT);
-        $manageBit = PermissionBits::resolve('manage_appointments', self::MANAGE_APPOINTMENTS_BIT);
-
-        return (($roleMask & ($viewBit | $manageBit)) !== 0);
+        return $this->hasPermission($request, 'booking.view');
     }
 
     private function canManageAvailability(Request $request): bool
     {
-        $adminUser = $this->adminUser($request);
-        $roleMask = (int) ($adminUser['role_mask'] ?? 0);
-
-        $manageBit = PermissionBits::resolve('manage_appointments', self::MANAGE_APPOINTMENTS_BIT);
-
-        return (($roleMask & $manageBit) !== 0);
+        return $this->hasPermission($request, 'booking.manage');
     }
 
     /** @return array<string, mixed> */

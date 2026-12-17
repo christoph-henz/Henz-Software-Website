@@ -492,6 +492,126 @@
   gap: 0.62rem;
 }
 
+.admin-clients-template-fields[data-template-flow="inline"] {
+  display: block;
+  line-height: 1.5;
+  white-space: normal;
+}
+
+.admin-clients-input--template-inline {
+  display: inline;
+  width: auto;
+  min-width: 8ch;
+  min-height: 0;
+  height: 1.5em;
+  margin: 0 0.2rem;
+  padding: 0 0.2rem;
+  line-height: 1.5;
+  vertical-align: baseline;
+  font-size: inherit;
+}
+
+.admin-clients-template-fields[data-template-flow="inline"] .admin-clients-template-field {
+  margin: 0;
+}
+
+.admin-clients-template-fields[data-template-flow="inline"] > .admin-clients-template-field[style*="display:inline-block"],
+.admin-clients-template-fields[data-template-flow="inline"] > .admin-clients-template-field[style*="display:inline;"] {
+  margin: 0;
+}
+
+.admin-clients-template-fields[data-template-flow="inline"] > .admin-clients-template-field:not([style*="display:inline-block"]):not([style*="display:inline;"]) {
+  display: block;
+  width: 100%;
+  margin: 0.2rem 0;
+}
+
+.admin-clients-template-section-body {
+  display: block;
+}
+
+.admin-clients-template-section-body > .admin-clients-template-repeater,
+.admin-clients-template-section-body > .admin-clients-template-page-break {
+  display: block;
+  width: 100%;
+  clear: both;
+  margin-top: 0.6rem;
+}
+
+.admin-clients-template-repeater,
+.admin-clients-template-page-break,
+.admin-clients-template-fields > [data-template-page-break] {
+  display: block;
+  width: 100%;
+  clear: both;
+}
+
+#contractTemplateFields > .admin-clients-template-page-break,
+#contractTemplateFields > [data-contract-page-break] {
+  margin: 0.75rem 0;
+}
+
+#contractTemplateFields .admin-clients-template-fields[data-template-flow="inline"] {
+  line-height: 1.5;
+}
+
+.admin-clients-template-payment-data,
+.form-usage-payment-data {
+  width: 100%;
+  margin: 0.75rem 0;
+  text-align: center;
+  line-height: 1.55;
+}
+
+.admin-clients-template-repeater.is-bullets {
+  border: 0;
+  padding: 0.2rem 0 0;
+  background: transparent;
+}
+
+.admin-clients-repeater-drag-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 1.5rem;
+  width: 1.5rem;
+  height: 1.5rem;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: grab;
+  opacity: 0.7;
+}
+
+.admin-clients-repeater-drag-handle:active {
+  cursor: grabbing;
+}
+
+.admin-clients-template-repeater .is-dragging {
+  opacity: 0.45;
+}
+
+.admin-clients-optional-control {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0.25rem 0 0.65rem;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid var(--clients-border);
+  border-radius: 8px;
+  background: var(--clients-surface-2);
+}
+
+.admin-clients-optional-control > strong {
+  color: var(--clients-fg);
+  font-size: 0.9rem;
+}
+
+.admin-clients-optional-control .admin-clients-choice-row {
+  padding: 0;
+  border: 0;
+}
+
 .admin-clients-template-field--half {
   grid-column: span 1;
 }
@@ -517,6 +637,28 @@
   margin-top: 0.22rem;
   font-size: 0.76rem;
   min-height: 1rem;
+}
+
+.admin-clients-validation-summary {
+  margin: 0 0 0.85rem;
+  padding: 0.75rem 0.85rem;
+  border: 1px solid color-mix(in srgb, var(--color-destructive, #d8293c) 35%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--color-destructive, #d8293c) 9%, transparent);
+}
+
+.admin-clients-validation-summary ul {
+  margin: 0.4rem 0 0;
+  padding-left: 1.15rem;
+}
+
+.admin-clients-validation-summary li + li {
+  margin-top: 0.2rem;
+}
+
+#contractTemplateFields [aria-invalid="true"] {
+  border-color: var(--color-destructive, #d8293c);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-destructive, #d8293c) 16%, transparent);
 }
 
 .admin-clients-validation-msg--valid {

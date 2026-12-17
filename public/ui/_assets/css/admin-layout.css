@@ -414,12 +414,19 @@ body.admin-page {
   border-radius: 8px;
   width: 32px;
   height: 32px;
+  min-width: 32px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
 }
 
 .admin-modal-close-btn svg {
+  display: block;
   width: 16px;
   height: 16px;
+  margin: 0;
 }
 
 .admin-users-header {
@@ -920,6 +927,11 @@ body.admin-page {
 .admin-appointments-status--storno {
   background: rgba(255, 71, 87, 0.18);
   border-color: rgba(255, 71, 87, 0.3);
+}
+
+.admin-appointments-status--no_show {
+  background: rgba(255, 120, 0, 0.18);
+  border-color: rgba(255, 120, 0, 0.34);
 }
 
 @media (max-width: 1023px) {

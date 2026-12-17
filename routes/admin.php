@@ -12,6 +12,7 @@ use App\Controllers\Operations\AppointmentsPageController;
 use App\Controllers\Operations\ImagesPageController;
 use App\Controllers\Operations\SettingsPageController;
 use App\Controllers\Operations\UsersPageController;
+use App\Controllers\Operations\RolesPageController;
 use App\Controllers\Operations\ProjectsPageController;
 use App\Controllers\Operations\ClientsPageController;
 use App\Controllers\Operations\ServicesPageController;
@@ -22,6 +23,7 @@ use App\Controllers\InviteController;
 use App\Controllers\Api\V1\AvailabilityController;
 use App\Controllers\Api\V1\Admin\AppointmentAdminController;
 use App\Controllers\Api\V1\Admin\UserAdminController;
+use App\Controllers\Api\V1\Admin\RoleAdminController;
 use App\Controllers\Api\V1\Admin\ProjectAdminController;
 use App\Controllers\Api\V1\Admin\ClientAdminController;
 use App\Controllers\Api\V1\Admin\ServiceAdminController;
@@ -43,7 +45,7 @@ if (!function_exists('operations_not_found_response')) {
         $title = 'Seite nicht gefunden';
         $message = 'Diese Route ist nur auf der Operations-Subdomain verfuegbar.';
         $hints = [
-            'Rufe den Bereich ueber die Operations-Subdomain auf.',
+            'Rufe den Bereich über die Operations-Subdomain auf.',
             'Auf der Hauptdomain sind diese Routen absichtlich nicht verfuegbar.',
         ];
 
@@ -105,6 +107,7 @@ Router::group('', function (): void {
     Router::get('/calendar', [CalendarPageController::class, 'index'])->name('admin.calendar.index');
     Router::get('/dashboard/appointments', [AppointmentAdminController::class, 'index'])->name('admin.dashboard.appointments.index');
     Router::get('/appointments/data/meta', [AppointmentAdminController::class, 'meta'])->name('admin.appointments.data.meta');
+    Router::get('/appointments/data/summary', [AppointmentAdminController::class, 'summary'])->name('admin.appointments.data.summary');
     Router::get('/appointments/data/blocked', [AppointmentAdminController::class, 'listBlocked'])->name('admin.appointments.data.blocked.index');
     Router::delete('/appointments/data/blocked/{id}', [AppointmentAdminController::class, 'deleteBlocked'])->name('admin.appointments.data.blocked.delete');
     Router::get('/appointments/data', [AppointmentAdminController::class, 'index'])->name('admin.appointments.data.index');
@@ -129,9 +132,12 @@ Router::group('', function (): void {
     Router::post('/availability/data/blocked', [AvailabilityAdminController::class, 'createBlockedTime'])->name('admin.availability.data.blocked.store');
     Router::delete('/availability/data/blocked/{id}', [AvailabilityAdminController::class, 'deleteBlockedTime'])->name('admin.availability.data.blocked.delete');
     Router::get('/referenced-projects/data', [ServiceAdminController::class, 'referencedProjects'])->name('admin.referenced_projects.data.index');
+    Router::post('/referenced-projects/preview', [ServiceAdminController::class, 'previewReferencedProject'])->name('admin.referenced_projects.preview');
     Router::post('/referenced-projects/data', [ServiceAdminController::class, 'storeReferencedProject'])->name('admin.referenced_projects.data.store');
     Router::get('/referenced-projects/data/{id}', [ServiceAdminController::class, 'showReferencedProject'])->name('admin.referenced_projects.data.show');
     Router::patch('/referenced-projects/data/{id}', [ServiceAdminController::class, 'updateReferencedProject'])->name('admin.referenced_projects.data.update');
+    Router::get('/referenced-projects', [ServicesPageController::class, 'referencedProjects'])->name('admin.referenced_projects.index');
+    Router::get('/referenced-projects/{id}', [ServicesPageController::class, 'referencedProjects'])->name('admin.referenced_projects.show');
     Router::get('/services', [ServicesPageController::class, 'index'])->name('admin.services.index');
     Router::get('/services/{id}', [ServicesPageController::class, 'show'])->name('admin.services.show');
     Router::get('/availability', [AvailabilityPageController::class, 'index'])->name('admin.availability.index');
@@ -147,9 +153,12 @@ Router::group('', function (): void {
     Router::post('/form-templates/data', [FormTemplateAdminController::class, 'store'])->name('admin.session_templates.data.store');
     Router::patch('/form-templates/data/{id}', [FormTemplateAdminController::class, 'update'])->name('admin.session_templates.data.update');
     Router::delete('/form-templates/data/{id}', [FormTemplateAdminController::class, 'destroy'])->name('admin.session_templates.data.delete');
+    Router::get('/form-templates/data/{id}/versions', [FormTemplateAdminController::class, 'listVersions'])->name('admin.session_templates.data.versions.index');
+    Router::get('/form-templates/{id}', [FormTemplatesPageController::class, 'show'])->name('admin.session_templates.show');
+    Router::get('/form-templates/{id}/settings', [FormTemplatesPageController::class, 'showSettings'])->name('admin.session_templates.settings');
+    Router::get('/form-templates/{id}/versions', [FormTemplatesPageController::class, 'showVersions'])->name('admin.session_templates.versions');
     Router::get('/form-templates/{id}/editor', [FormTemplatesPageController::class, 'showEditor'])->name('admin.session_templates.editor');
     Router::get('/form-templates/{id}/editor/{version_no}', [FormTemplatesPageController::class, 'showEditorVersion'])->name('admin.session_templates.editor_version');
-    Router::get('/form-templates/data/{id}/versions', [FormTemplateAdminController::class, 'listVersions'])->name('admin.session_templates.data.versions.index');
     Router::get('/form-templates/data/{id}/versions/{version_id}', [FormTemplateAdminController::class, 'showVersion'])->name('admin.session_templates.data.versions.show');
     Router::get('/form-templates/data/{id}/versions/{version_id}/pdf', [FormTemplateAdminController::class, 'exportVersionPdf'])->name('admin.session_templates.data.versions.pdf');
     Router::post('/form-templates/data/{id}/versions', [FormTemplateAdminController::class, 'publishVersion'])->name('admin.session_templates.data.versions.store');
@@ -177,16 +186,27 @@ Router::group('', function (): void {
     Router::patch('/users/data/{id}', [UserAdminController::class, 'update'])->name('admin.users.data.update');
     Router::delete('/users/data/{id}', [UserAdminController::class, 'destroy'])->name('admin.users.data.destroy');
     Router::post('/users/data/{id}/invite', [UserAdminController::class, 'invite'])->name('admin.users.data.invite');
+    Router::get('/roles', [RolesPageController::class, 'index'])->name('admin.roles.index');
+    Router::get('/roles/data', [RoleAdminController::class, 'index'])->name('admin.roles.data.index');
+    Router::post('/roles/data', [RoleAdminController::class, 'store'])->name('admin.roles.data.store');
+    Router::get('/roles/data/permissions', [RoleAdminController::class, 'permissionCatalog'])->name('admin.roles.data.permissions');
+    Router::post('/roles/data/permissions', [RoleAdminController::class, 'storePermission'])->name('admin.roles.data.permissions.store');
+    Router::get('/roles/data/{id}', [RoleAdminController::class, 'show'])->name('admin.roles.data.show');
+    Router::patch('/roles/data/{id}', [RoleAdminController::class, 'update'])->name('admin.roles.data.update');
+    Router::delete('/roles/data/{id}', [RoleAdminController::class, 'destroy'])->name('admin.roles.data.destroy');
     Router::get('/clients/data', [ClientAdminController::class, 'index'])->name('admin.clients.data.index');
     Router::post('/clients/data', [ClientAdminController::class, 'store'])->name('admin.clients.data.store');
+    Router::get('/clients/data/contract-templates', [ClientAdminController::class, 'contractTemplates'])->name('admin.clients.data.contract_templates');
     Router::get('/clients/data/validate-email', [ClientAdminController::class, 'validateEmail'])->name('admin.clients.data.validate_email');
     Router::get('/clients/data/{id}', [ClientAdminController::class, 'show'])->name('admin.clients.data.show');
     Router::patch('/clients/data/{id}', [ClientAdminController::class, 'update'])->name('admin.clients.data.update');
     Router::get('/clients/data/{id}/history', [ClientAdminController::class, 'history'])->name('admin.clients.data.history');
     Router::get('/clients/data/{id}/appointments', [ClientAdminController::class, 'appointments'])->name('admin.clients.data.appointments');
     Router::get('/clients/data/{id}/consents', [ClientAdminController::class, 'consents'])->name('admin.clients.data.consents');
+    Router::get('/clients/data/{id}/packages', [ClientAdminController::class, 'packages'])->name('admin.clients.data.packages');
     Router::get('/clients/data/{id}/tickets', [ClientAdminController::class, 'tickets'])->name('admin.clients.data.tickets');
     Router::get('/tickets/data', [ClientAdminController::class, 'ticketsIndex'])->name('admin.tickets.data.index');
+    Router::get('/tickets/data/summary', [ClientAdminController::class, 'ticketsSummary'])->name('admin.tickets.data.summary');
     Router::get('/tickets/data/{ticket_id}', [ClientAdminController::class, 'ticketDetail'])->name('admin.tickets.data.show');
     Router::patch('/tickets/data/{ticket_id}', [ClientAdminController::class, 'updateTicket'])->name('admin.tickets.data.update');
     Router::post('/tickets/data/{ticket_id}/protocols', [ClientAdminController::class, 'createTicketProtocol'])->name('admin.tickets.data.protocols.create');

@@ -59,7 +59,7 @@ if (empty($items)) {
                 $role = htmlspecialchars((string) ($item['role'] ?? ''), ENT_QUOTES, 'UTF-8');
                 $feedback = htmlspecialchars((string) ($item['feedback'] ?? ''), ENT_QUOTES, 'UTF-8');
                 ?>
-            <div class="p-8 rounded-xl border flex flex-col justify-between"
+            <div class="p-8 rounded-xl border flex flex-col justify-between gb-content-card"
                 data-fg-d3bl208="0.8:1.32440:/src/app/App.tsx:657:15:26456:1583:e:div:ete" data-fgid-d3bl208=":r77:"
                 style="border-color: rgba(0, 200, 255, 0.1); background: var(--card);">
                 <div data-fg-d3bl209="0.8:1.32440:/src/app/App.tsx:662:17:26688:428:e:div:ete"

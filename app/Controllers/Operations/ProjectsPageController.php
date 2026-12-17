@@ -8,34 +8,27 @@ use App\Core\Database\Database;
 use App\Core\Http\Request;
 use App\Core\Http\Response;
 use App\Core\Security\CsrfTokenManager;
-use App\Core\Support\PermissionBits;
+use App\Core\Support\Authorization;
 
 final class ProjectsPageController
 {
-    private const VIEW_PROJECTS_BIT = 256;
-    private const MANAGE_PROJECTS_BIT = 512;
-
     public function index(Request $request): Response
     {
         $session    = $request->session();
         $sessionKey = (string) config('admin.session_key', 'admin_user');
         $adminUser  = is_array($session[$sessionKey] ?? null) ? $session[$sessionKey] : [];
 
-        $roleMask  = (int) ($adminUser['role_mask'] ?? 0);
-        $viewBit = PermissionBits::resolve('view_projects', self::VIEW_PROJECTS_BIT);
-        $canView = ($roleMask & $viewBit) !== 0;
+        $permissions = is_array($adminUser['permissions'] ?? null) ? $adminUser['permissions'] : [];
+        $canView = Authorization::check($permissions, 'project.view');
 
         if (!$canView) {
             return $this->renderError(403, 'Zugriff verweigert', 'Ihre Rolle berechtigt nicht zur Projektverwaltung.');
         }
 
-        $manageProjectsBit = PermissionBits::resolve('manage_projects', self::MANAGE_PROJECTS_BIT);
-
         $config                               = require base_path('public/ui/_config/operations/admin-projects.php');
         $config['can_view']                 = $canView;
         $config['current_user_id']            = (int) ($adminUser['id'] ?? 0);
-        $config['current_role_mask']          = $roleMask;
-        $config['can_manage_projects']        = ($roleMask & $manageProjectsBit) !== 0;
+        $config['can_manage_projects']        = Authorization::check($permissions, 'project.manage');
 
         return $this->render('admin-project-page.php', [
             'pageTitle'    => 'Projektverwaltung – Henz Software',
@@ -52,9 +45,8 @@ final class ProjectsPageController
         $sessionKey = (string) config('admin.session_key', 'admin_user');
         $adminUser  = is_array($session[$sessionKey] ?? null) ? $session[$sessionKey] : [];
 
-        $roleMask = (int) ($adminUser['role_mask'] ?? 0);
-        $viewBit = PermissionBits::resolve('view_projects', self::VIEW_PROJECTS_BIT);
-        $canView = ($roleMask & $viewBit) !== 0;
+        $permissions = is_array($adminUser['permissions'] ?? null) ? $adminUser['permissions'] : [];
+        $canView = Authorization::check($permissions, 'project.view');
 
         if (!$canView) {
             return $this->renderError(403, 'Zugriff verweigert', 'Ihre Rolle berechtigt nicht zur Projektverwaltung.');
@@ -79,8 +71,6 @@ final class ProjectsPageController
             return $this->renderError(404, 'Projekt nicht gefunden', 'Das Projekt existiert nicht oder wurde gelöscht.');
         }
 
-        $manageProjectsBit = PermissionBits::resolve('manage_projects', self::MANAGE_PROJECTS_BIT);
-
         $config = [
             'project_id' => $projectId,
             'back_url' => '/projects',
@@ -90,7 +80,7 @@ final class ProjectsPageController
             'project_users_url' => '/projects/data/users',
             'phase_test_data_url_base' => '/projects/' . $projectId . '/phase',
             'phase_tests_url_base' => '/projects/' . $projectId . '/phase',
-            'can_manage_projects' => ($roleMask & $manageProjectsBit) !== 0,
+            'can_manage_projects' => Authorization::check($permissions, 'project.manage'),
         ];
 
         return $this->render('admin-project-detail-page.php', [
