@@ -139,7 +139,7 @@ return [
             ],
             [
                 'label' => 'Finanzverwaltung',
-                'href' => '/finance',
+                'href' => '/finance/accounting',
                 'exact' => false,
                 'icon' => 'finance',
                 'permission' => 'finance.view',

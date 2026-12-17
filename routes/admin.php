@@ -19,6 +19,7 @@ use App\Controllers\Operations\ServicesPageController;
 use App\Controllers\Operations\AvailabilityPageController;
 use App\Controllers\Operations\EmailTemplatesPageController;
 use App\Controllers\Operations\FormTemplatesPageController;
+use App\Controllers\Operations\FinanceAccountingPageController;
 use App\Controllers\InviteController;
 use App\Controllers\Api\V1\AvailabilityController;
 use App\Controllers\Api\V1\Admin\AppointmentAdminController;
@@ -104,6 +105,19 @@ Router::post('/login/accept', function (Request $request): Response {
 
 Router::group('', function (): void {
     Router::get('/dashboard', [AdminAuthController::class, 'dashboard'])->name('admin.dashboard');
+    Router::get('/finance/accounting', [FinanceAccountingPageController::class, 'index'])->name('admin.finance.accounting.index');
+    Router::get('/finance/accounting/bookings', [FinanceAccountingPageController::class, 'index'])->name('admin.finance.accounting.bookings');
+    Router::get('/finance/accounting/bookings/create', [FinanceAccountingPageController::class, 'index'])->name('admin.finance.accounting.bookings.create');
+    Router::get('/finance/accounting/bookings/{id}', [FinanceAccountingPageController::class, 'index'])->name('admin.finance.accounting.bookings.show');
+    Router::get('/finance/accounting/income', [FinanceAccountingPageController::class, 'index'])->name('admin.finance.accounting.income');
+    Router::get('/finance/accounting/expenses', [FinanceAccountingPageController::class, 'index'])->name('admin.finance.accounting.expenses');
+    Router::get('/finance/accounting/invoices', [FinanceAccountingPageController::class, 'index'])->name('admin.finance.accounting.invoices');
+    Router::get('/finance/accounting/accounts', [FinanceAccountingPageController::class, 'index'])->name('admin.finance.accounting.accounts');
+    Router::get('/finance/accounting/periods', [FinanceAccountingPageController::class, 'index'])->name('admin.finance.accounting.periods');
+    Router::get('/finance/accounting/vouchers', [FinanceAccountingPageController::class, 'index'])->name('admin.finance.accounting.vouchers');
+    Router::get('/finance/accounting/euer', [FinanceAccountingPageController::class, 'index'])->name('admin.finance.accounting.euer');
+    Router::get('/finance/accounting/tax-exports', [FinanceAccountingPageController::class, 'index'])->name('admin.finance.accounting.tax_exports');
+    Router::get('/finance/accounting/settings', [FinanceAccountingPageController::class, 'index'])->name('admin.finance.accounting.settings');
     Router::get('/calendar', [CalendarPageController::class, 'index'])->name('admin.calendar.index');
     Router::get('/dashboard/appointments', [AppointmentAdminController::class, 'index'])->name('admin.dashboard.appointments.index');
     Router::get('/appointments/data/meta', [AppointmentAdminController::class, 'meta'])->name('admin.appointments.data.meta');
