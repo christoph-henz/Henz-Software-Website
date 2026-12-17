@@ -10,6 +10,7 @@ use App\Core\Http\Response;
 use App\Services\ClientFieldEncryptionService;
 use App\Services\EmailAutomationService;
 use App\Services\InvoicePdfService;
+use App\Accounting\Service\InvoiceAccountingService;
 use DateTimeImmutable;
 use DateTimeZone;
 final class FinanceAdminController extends BaseApiController
@@ -253,6 +254,15 @@ final class FinanceAdminController extends BaseApiController
 
         if ($invoiceUpdate !== []) {
             db('invoices')->where('id', $invoiceId)->update($invoiceUpdate);
+        }
+
+        try {
+            app(InvoiceAccountingService::class)->syncOutgoingInvoice($invoiceId);
+        } catch (\Throwable $exception) {
+            app(\App\Core\Logging\Logger::class)->warning('invoice.accounting_sync_failed', [
+                'invoice_id' => $invoiceId,
+                'message' => $exception->getMessage(),
+            ]);
         }
 
         $updatedProject = $this->fetchProjectRow($id);

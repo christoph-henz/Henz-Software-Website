@@ -19,6 +19,7 @@ use App\Services\FormRecordValidationService;
 use App\Services\FormTemplatePdfService;
 use App\Services\FormTemplateService;
 use App\Services\InvoicePdfService;
+use App\Accounting\Service\InvoiceAccountingService;
 use DateTimeImmutable;
 use DateTimeZone;
 use finfo;
@@ -1377,6 +1378,15 @@ final class ClientAdminController extends BaseApiController
             'invoice_id' => $invoiceId,
             'client_id' => $clientId,
         ]);
+
+        try {
+            app(InvoiceAccountingService::class)->syncOutgoingInvoice($invoiceId);
+        } catch (\Throwable $exception) {
+            app(Logger::class)->warning('invoice.accounting_sync_failed', [
+                'invoice_id' => $invoiceId,
+                'message' => $exception->getMessage(),
+            ]);
+        }
 
         return $this->ok([
             'invoice' => is_array($invoice) ? $invoice : ['id' => $invoiceId],

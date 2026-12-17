@@ -1,0 +1,46 @@
+<?php
+
+declare(strict_types=1);
+
+return [
+    'api' => [
+        'charts' => '/v1/admin/accounting/charts',
+        'chart_update' => '/v1/admin/accounting/charts/{id}',
+        'accounts' => '/v1/admin/accounting/accounts',
+        'account_update' => '/v1/admin/accounting/accounts/{id}',
+        'account_import' => '/v1/admin/accounting/charts/{id}/accounts/import',
+        'eur_categories' => '/v1/admin/accounting/eur-categories',
+        'tax_keys' => '/v1/admin/accounting/tax-keys',
+        'tax_rates' => '/v1/admin/accounting/tax-rates',
+        'periods' => '/v1/admin/accounting/periods',
+        'period_update' => '/v1/admin/accounting/periods/{id}',
+        'vouchers' => '/v1/admin/accounting/vouchers',
+        'voucher_download' => '/v1/admin/accounting/vouchers/{id}/download',
+        'templates' => '/v1/admin/accounting/templates',
+        'bookings' => '/v1/admin/accounting/bookings',
+        'booking_update' => '/v1/admin/accounting/bookings/{id}',
+        'booking_post' => '/v1/admin/accounting/bookings/{id}/post',
+        'booking_reverse' => '/v1/admin/accounting/bookings/{id}/reverse',
+        'payments' => '/v1/admin/accounting/payments',
+        'payment_reverse' => '/v1/admin/accounting/payments/{id}/reverse',
+        'invoices' => '/v1/admin/accounting/invoices',
+        'invoice_classify' => '/v1/admin/accounting/invoices/{id}',
+        'invoice_sync' => '/v1/admin/accounting/invoices/outgoing/{id}/sync',
+        'invoice_sync_all' => '/v1/admin/accounting/invoices/outgoing/sync-all',
+        'incoming_invoices' => '/v1/admin/accounting/invoices/incoming',
+        'eur_report' => '/v1/admin/accounting/reports/eur',
+        'audit' => '/v1/admin/accounting/audit/{entity_type}/{id}',
+    ],
+    'sections' => [
+        ['key' => 'dashboard', 'label' => 'Übersicht', 'href' => '/finance/accounting'],
+        ['key' => 'bookings', 'label' => 'Buchungen', 'href' => '/finance/accounting/bookings'],
+        ['key' => 'income', 'label' => 'Einnahmen', 'href' => '/finance/accounting/income'],
+        ['key' => 'expenses', 'label' => 'Ausgaben', 'href' => '/finance/accounting/expenses'],
+        ['key' => 'invoices', 'label' => 'Rechnungen', 'href' => '/finance/accounting/invoices'],
+        ['key' => 'accounts', 'label' => 'Konten', 'href' => '/finance/accounting/accounts'],
+        ['key' => 'periods', 'label' => 'Perioden', 'href' => '/finance/accounting/periods'],
+        ['key' => 'vouchers', 'label' => 'Belege', 'href' => '/finance/accounting/vouchers'],
+        ['key' => 'euer', 'label' => 'EÜR', 'href' => '/finance/accounting/euer'],
+        ['key' => 'settings', 'label' => 'Einstellungen', 'href' => '/finance/accounting/settings'],
+    ],
+];

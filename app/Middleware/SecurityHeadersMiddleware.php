@@ -13,7 +13,10 @@ final class SecurityHeadersMiddleware implements MiddlewareInterface
     public function handle(Request $request, callable $next): Response
     {
         $path = $request->path();
-        $isInvoicePdf = (bool) preg_match('#^/(clients/data|v1/admin/clients)/\d+/invoices/\d+/pdf$#', $path);
+        $isInvoicePdf = (bool) preg_match(
+            '#^/(?:clients/data|v1/admin/clients)/\d+/invoices/\d+/pdf$|^/v1/admin/accounting/vouchers/\d+/download$#',
+            $path
+        );
         $frameOptions = $isInvoicePdf ? 'SAMEORIGIN' : 'DENY';
 
         return $next($request)
