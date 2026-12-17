@@ -4,6 +4,9 @@ Die Steuerexport-Architektur, offiziellen 2026-Quellen und bewusst nicht als
 amtlich behaupteten Ausgabewege sind in [elster-tax-exports.md](./elster-tax-exports.md)
 dokumentiert.
 
+Anlagenverzeichnis, AfA, GWG und Sammelposten sind in
+[asset-accounting.md](./asset-accounting.md) dokumentiert.
+
 ## Umfang
 
 Das Modul bildet aktuell EÜR-Buchungen nach tatsächlichem Zahlungszufluss bzw.

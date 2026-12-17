@@ -18,6 +18,7 @@ use App\Controllers\Api\V1\Admin\GalleryController;
 use App\Controllers\Api\V1\Admin\PageMediaAssignmentController;
 use App\Controllers\Api\V1\Admin\AccountingAdminController;
 use App\Controllers\Api\V1\Admin\TaxExportAdminController;
+use App\Controllers\Api\V1\Admin\AssetAdminController;
 use App\Controllers\Api\V1\Internal\PaymentReminderCronController;
 use App\Core\Http\Request;
 use App\Core\Http\Response;
@@ -261,6 +262,20 @@ Router::group('/v1', function (RouterInstance $router): void {
         Router::post('/tax-exports/{type}/export', [TaxExportAdminController::class, 'export'])->name('api.v1.admin.accounting.tax_exports.export');
         Router::get('/tax-exports/{id}', [TaxExportAdminController::class, 'show'])->name('api.v1.admin.accounting.tax_exports.show');
         Router::get('/tax-exports/{id}/download', [TaxExportAdminController::class, 'download'])->name('api.v1.admin.accounting.tax_exports.download');
+        Router::get('/assets/categories', [AssetAdminController::class, 'categoryIndex'])->name('api.v1.admin.accounting.assets.categories');
+        Router::post('/assets/categories', [AssetAdminController::class, 'categoryStore'])->name('api.v1.admin.accounting.assets.categories.create');
+        Router::patch('/assets/categories/{id}', [AssetAdminController::class, 'categoryUpdate'])->name('api.v1.admin.accounting.assets.categories.update');
+        Router::get('/assets/rules', [AssetAdminController::class, 'depreciationRules'])->name('api.v1.admin.accounting.assets.rules');
+        Router::get('/assets/runs/preview', [AssetAdminController::class, 'depreciationPreview'])->name('api.v1.admin.accounting.assets.runs.preview');
+        Router::post('/assets/runs/post', [AssetAdminController::class, 'depreciationPost'])->name('api.v1.admin.accounting.assets.runs.post');
+        Router::get('/assets/pools', [AssetAdminController::class, 'poolIndex'])->name('api.v1.admin.accounting.assets.pools');
+        Router::get('/assets/export', [AssetAdminController::class, 'export'])->name('api.v1.admin.accounting.assets.export');
+        Router::get('/assets', [AssetAdminController::class, 'index'])->name('api.v1.admin.accounting.assets.index');
+        Router::post('/assets/proposal', [AssetAdminController::class, 'proposal'])->name('api.v1.admin.accounting.assets.proposal');
+        Router::post('/assets', [AssetAdminController::class, 'store'])->name('api.v1.admin.accounting.assets.create');
+        Router::get('/assets/{id}', [AssetAdminController::class, 'show'])->name('api.v1.admin.accounting.assets.show');
+        Router::post('/assets/{id}/disposal-preview', [AssetAdminController::class, 'disposalPreview'])->name('api.v1.admin.accounting.assets.disposal.preview');
+        Router::post('/assets/{id}/dispose', [AssetAdminController::class, 'dispose'])->name('api.v1.admin.accounting.assets.disposal.create');
     }, ['admin_session']);
 
     Router::group('/admin/tickets', function (RouterInstance $router): void {

@@ -112,6 +112,7 @@ Router::group('', function (): void {
     Router::get('/finance/accounting/income', [FinanceAccountingPageController::class, 'index'])->name('admin.finance.accounting.income');
     Router::get('/finance/accounting/expenses', [FinanceAccountingPageController::class, 'index'])->name('admin.finance.accounting.expenses');
     Router::get('/finance/accounting/invoices', [FinanceAccountingPageController::class, 'index'])->name('admin.finance.accounting.invoices');
+    Router::get('/finance/accounting/assets', [FinanceAccountingPageController::class, 'index'])->name('admin.finance.accounting.assets');
     Router::get('/finance/accounting/accounts', [FinanceAccountingPageController::class, 'index'])->name('admin.finance.accounting.accounts');
     Router::get('/finance/accounting/periods', [FinanceAccountingPageController::class, 'index'])->name('admin.finance.accounting.periods');
     Router::get('/finance/accounting/vouchers', [FinanceAccountingPageController::class, 'index'])->name('admin.finance.accounting.vouchers');

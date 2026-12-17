@@ -30,7 +30,7 @@ final class FinanceAccountingPageController
         $section = preg_replace('#/\d+$#', '', $section) ?: $section;
         $allowed = [
             'dashboard', 'bookings', 'bookings/create', 'income', 'expenses',
-            'invoices', 'accounts', 'periods', 'vouchers', 'euer', 'tax-exports', 'settings',
+            'invoices', 'assets', 'accounts', 'periods', 'vouchers', 'euer', 'tax-exports', 'settings',
         ];
         if (!in_array($section, $allowed, true)) {
             return $this->renderError(404, 'Seite nicht gefunden', 'Der Buchhaltungsbereich wurde nicht gefunden.');

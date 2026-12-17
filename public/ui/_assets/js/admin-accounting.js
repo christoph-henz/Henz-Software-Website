@@ -28,6 +28,10 @@
         taxExports: [],
         taxYears: [],
         taxChartId: 0,
+        assetCategories: [],
+        assetRules: [],
+        assets: [],
+        assetPools: [],
         eur: [],
         filters: {
             year: String(config.year || new Date().getFullYear()),
@@ -166,6 +170,25 @@
         if (section === 'tax-exports') {
             await loadTaxExportMeta();
         }
+        if (section === 'assets') {
+            await loadAssetMeta();
+        }
+    }
+
+    async function loadAssetMeta() {
+        if (!state.taxChartId && state.charts.length) {
+            state.taxChartId = Number((state.charts.find(function (chart) { return Number(chart.is_active); }) || state.charts[0]).id);
+        }
+        var results = await Promise.all([
+            request('asset_categories'),
+            request('asset_rules'),
+            requestWithUrl(endpoint('assets') + '?chart_id=' + encodeURIComponent(state.taxChartId)),
+            requestWithUrl(endpoint('asset_pools') + '?chart_id=' + encodeURIComponent(state.taxChartId))
+        ]);
+        state.assetCategories = list(results[0].categories, 'Anlagenkategorien');
+        state.assetRules = list(results[1].rules, 'AfA-Regeln');
+        state.assets = list(results[2].assets, 'Anlagen');
+        state.assetPools = list(results[3].pools, 'Sammelposten');
     }
 
     async function loadTaxExportMeta() {
@@ -1629,6 +1652,378 @@
         });
     }
 
+    function assetsView() {
+        var year = Number(state.filters.year);
+        var active = state.assets.filter(function (asset) { return asset.status === 'ACTIVE'; });
+        var costs = state.assets.reduce(function (sum, asset) { return sum + Number(asset.depreciable_basis || 0); }, 0);
+        var accumulated = state.assets.reduce(function (sum, asset) { return sum + Number(asset.accumulated_depreciation || 0); }, 0);
+        var bookValue = state.assets.reduce(function (sum, asset) {
+            return sum + Number(asset.current_book_value == null ? asset.opening_book_value : asset.current_book_value);
+        }, 0);
+        view.innerHTML = '<div class="acc-grid acc-grid--kpi">' +
+            kpi('Aktive Wirtschaftsgüter', String(active.length), 'Im ausgewählten Kontenrahmen', '') +
+            kpi('Anschaffungskosten', money(costs), 'Aktivierungsfähige Basis', '') +
+            kpi('Kumulierte AfA', money(accumulated), 'Abgeschlossene AfA-Vorgänge', 'warning') +
+            kpi('Restbuchwert', money(bookValue), 'Steuerlicher Anlagenbestand', 'positive') +
+            kpi('AfA ' + year, money(state.assets.reduce(function (sum, asset) {
+                return sum + (Number(asset.acquisition_date.slice(0, 4)) <= year ? 0 : 0);
+            }, 0)), 'Über AfA-Vorschau ermitteln', '') +
+            kpi('GWG', String(state.assets.filter(function (asset) { return asset.depreciation_method === 'IMMEDIATE_GWG'; }).length), 'Sofortabschreibungen', '') +
+            kpi('Sammelposten', String(state.assetPools.length), 'Steuerjahresbezogene Pools', '') +
+            kpi('Prüffälle', String(state.assets.filter(function (asset) { return asset.status === 'REVIEW'; }).length), 'Manuelle steuerliche Prüfung', 'warning') +
+            '</div><div class="acc-toolbar" style="margin-top:1rem"><div class="acc-filters">' +
+            '<label class="acc-field acc-field--wide"><span class="acc-label">Suche</span><input class="acc-input" id="assetSearch" placeholder="Anlage, Nummer oder Kategorie"></label>' +
+            '<label class="acc-field"><span class="acc-label">Status</span><select class="acc-select" id="assetStatus"><option value="">Alle</option><option value="ACTIVE">Aktiv</option><option value="FULLY_DEPRECIATED">Vollständig abgeschrieben</option><option value="DISPOSED">Abgegangen</option><option value="REVIEW">Prüfung</option></select></label></div>' +
+            '<div class="acc-actions">' +
+            (canManage ? '<button class="acc-btn acc-btn--secondary" id="assetCategoryCreate">Kategorien verwalten</button><button class="acc-btn acc-btn--secondary" id="assetDepreciationRun">AfA-Lauf</button>' : '') +
+            '<button class="acc-btn acc-btn--secondary" data-asset-export="pdf">PDF</button><button class="acc-btn acc-btn--secondary" data-asset-export="csv">CSV</button><button class="acc-btn acc-btn--secondary" data-asset-export="xlsx">XLSX</button>' +
+            (canManage ? '<button class="acc-btn acc-btn--primary" id="assetCreate">Anlage erfassen</button>' : '') +
+            '</div></div><section class="acc-table-card" id="assetTable"></section>';
+        renderAssetTable(state.assets);
+        document.getElementById('assetSearch').addEventListener('input', function () { renderAssetTable(filterAssets()); });
+        document.getElementById('assetStatus').addEventListener('change', function () { renderAssetTable(filterAssets()); });
+        var create = document.getElementById('assetCreate');
+        if (create) create.addEventListener('click', createAsset);
+        var categoryCreate = document.getElementById('assetCategoryCreate');
+        if (categoryCreate) categoryCreate.addEventListener('click', createAssetCategory);
+        var run = document.getElementById('assetDepreciationRun');
+        if (run) run.addEventListener('click', depreciationRunDialog);
+        view.querySelectorAll('[data-asset-export]').forEach(function (button) {
+            button.addEventListener('click', function () {
+                window.open(endpoint('asset_export') + '?chart_id=' + state.taxChartId + '&year=' + year +
+                    '&format=' + button.dataset.assetExport + '&kind=REGISTER', '_blank', 'noopener');
+            });
+        });
+    }
+
+    function filterAssets() {
+        var query = document.getElementById('assetSearch').value.toLocaleLowerCase('de-DE');
+        var status = document.getElementById('assetStatus').value;
+        return state.assets.filter(function (asset) {
+            return (!status || asset.status === status) && (!query ||
+                [asset.asset_number, asset.name, asset.category_name].join(' ').toLocaleLowerCase('de-DE').includes(query));
+        });
+    }
+
+    function renderAssetTable(rows) {
+        var root = document.getElementById('assetTable');
+        if (!root) return;
+        root.innerHTML = rows.length
+            ? '<div class="acc-table-scroll"><table class="acc-table"><thead><tr><th>Nummer</th><th>Bezeichnung</th><th>Kategorie</th><th>Anschaffung</th><th>Methode</th><th>ND</th><th class="acc-money">Basis</th><th class="acc-money">AfA</th><th class="acc-money">Restbuchwert</th><th>Status</th><th>Aktion</th></tr></thead><tbody>' +
+                rows.map(function (asset) {
+                    return '<tr><td>' + escapeHtml(asset.asset_number) + '</td><td>' + escapeHtml(asset.name) +
+                        '</td><td>' + escapeHtml(asset.category_name) + '</td><td>' + dateLabel(asset.acquisition_date) +
+                        '</td><td>' + assetMethodLabel(asset.depreciation_method) + '</td><td>' + Number(asset.useful_life_months) +
+                        ' Mon.</td><td class="acc-money">' + money(asset.depreciable_basis) + '</td><td class="acc-money">' +
+                        money(asset.accumulated_depreciation || 0) + '</td><td class="acc-money">' +
+                        money(asset.current_book_value == null ? asset.opening_book_value : asset.current_book_value) +
+                        '</td><td>' + statusBadge(asset.status) + '</td><td><button class="acc-btn acc-btn--secondary acc-btn--small" data-asset-detail="' +
+                        Number(asset.id) + '">Details</button></td></tr>';
+                }).join('') + '</tbody></table></div>'
+            : emptyState('Keine Anlagen', 'Für die aktuelle Auswahl sind keine Anlagen vorhanden.');
+        root.querySelectorAll('[data-asset-detail]').forEach(function (button) {
+            button.addEventListener('click', function () { assetDetail(Number(button.dataset.assetDetail)); });
+        });
+    }
+
+    function assetMethodLabel(method) {
+        return {
+            LINEAR: 'Lineare AfA',
+            IMMEDIATE_GWG: 'GWG sofort',
+            POOL: 'Sammelposten',
+            IMMEDIATE_SPECIAL: 'Computer 1 Jahr'
+        }[method] || method;
+    }
+
+    function createAsset() {
+        var categories = state.assetCategories.filter(function (category) { return Number(category.is_active); });
+        var voucherOptions = '<option value="">Kein Beleg</option>' + state.vouchers.map(function (voucher) {
+            return '<option value="' + Number(voucher.id) + '">' + escapeHtml(voucher.reference + ' · ' + dateLabel(voucher.voucher_date)) + '</option>';
+        }).join('');
+        var invoiceOptions = '<option value="">Keine Rechnung</option>' + state.invoices.filter(function (invoice) {
+            return invoice.invoice_direction === 'INCOMING';
+        }).map(function (invoice) {
+            return '<option value="' + Number(invoice.id) + '">' + escapeHtml(invoice.invoice_number + ' · ' + (invoice.counterparty_name || '')) + '</option>';
+        }).join('');
+        var categoryList = state.assetCategories.map(function (category) {
+            return '<button class="acc-btn acc-btn--secondary acc-btn--small" type="button" data-edit-asset-category="' +
+                Number(category.id) + '">' + escapeHtml(category.name) + '</button>';
+        }).join('');
+        var body = '<div class="acc-actions" style="margin-bottom:.75rem">' + categoryList + '</div><div class="acc-modal-grid">' +
+            modalInput('assetName', 'Anlagenbezeichnung') +
+            '<label class="acc-field"><span class="acc-label">Kategorie</span><select class="acc-select" id="assetCategory">' +
+                categories.map(function (category) { return '<option value="' + Number(category.id) + '">' + escapeHtml(category.name) + '</option>'; }).join('') +
+            '</select></label>' + modalDate('assetAcquisition', 'Anschaffungsdatum', today()) +
+            modalDate('assetCommissioning', 'Inbetriebnahme', today()) +
+            modalInput('assetLocation', 'Standort') + modalInput('assetSerial', 'Seriennummer') +
+            modalInput('assetManufacturer', 'Hersteller') + modalInput('assetSupplier', 'Lieferant') +
+            '<label class="acc-field"><span class="acc-label">Eingangsrechnung</span><select class="acc-select" id="assetInvoice">' + invoiceOptions + '</select></label>' +
+            '<label class="acc-field"><span class="acc-label">Bestehende Buchung</span><select class="acc-select" id="assetSourceBooking"><option value="">Keine</option>' +
+                state.bookings.filter(function (booking) { return booking.booking_type === 'EXPENSE'; }).map(function (booking) {
+                    return '<option value="' + Number(booking.id) + '">' + escapeHtml(booking.booking_number + ' · ' + booking.description + ' · ' + booking.status) + '</option>';
+                }).join('') + '</select></label>' +
+            '<label class="acc-field"><span class="acc-label">Beleg</span><select class="acc-select" id="assetVoucher">' + voucherOptions + '</select></label>' +
+            modalMoney('assetNet', 'Anschaffung netto', '0.00') + modalMoney('assetIncidental', 'Anschaffungsnebenkosten', '0.00') +
+            modalMoney('assetDiscount', 'Rabatte/Preisnachlässe', '0.00') + modalMoney('assetDeductibleTax', 'Abziehbare Vorsteuer', '0.00') +
+            modalMoney('assetNonDeductibleTax', 'Nicht abziehbare Vorsteuer', '0.00') + modalMoney('assetGross', 'Brutto', '0.00') +
+            '<label class="acc-inline"><input type="checkbox" id="assetIndependent" checked> Selbständig nutzbar</label>' +
+            '<label class="acc-inline"><input type="checkbox" id="assetMovable" checked> Bewegliches Wirtschaftsgut</label>' +
+            '<label class="acc-inline"><input type="checkbox" id="assetDepreciable" checked> Abnutzbar</label>' +
+            '<label class="acc-inline"><input type="checkbox" id="assetComputerRule"> 1-Jahresregel Computer/Software anwenden</label>' +
+            '<label class="acc-inline"><input type="checkbox" id="assetPool"> Sammelpostenwahl</label>' +
+            '<label class="acc-field"><span class="acc-label">Behandlung</span><select class="acc-select" id="assetMethod"><option value="LINEAR">Reguläre AfA</option><option value="IMMEDIATE_GWG">GWG-Sofortabschreibung</option><option value="POOL">Sammelposten</option><option value="IMMEDIATE_SPECIAL">Computer-/Software-Regel 1 Jahr</option></select></label>' +
+            modalInput('assetLife', 'Nutzungsdauer Monate') +
+            '<label class="acc-field acc-field--full"><span class="acc-label">Beschreibung / AfA-Grundlage</span><textarea class="acc-textarea" id="assetDescription"></textarea></label>' +
+            '</div><div class="acc-alert acc-field--full" id="assetProposal">Kosten eingeben und „Steuerliche Prüfung“ ausführen.</div>';
+        adminOpenModal('Wirtschaftsgut erfassen', body, { type: 'form', buttons: [
+            { label: 'Steuerliche Prüfung', variant: 'secondary', onClick: async function () { await calculateAssetProposal(); } },
+            { label: 'Anlage speichern', variant: 'primary', onClick: async function () { await saveAsset(); } },
+            { label: 'Abbrechen', variant: 'secondary', onClick: adminCloseModal }
+        ] });
+        document.getElementById('assetInvoice').addEventListener('change', applyInvoiceToAsset);
+        document.getElementById('assetSourceBooking').addEventListener('change', applyBookingToAsset);
+    }
+
+    function applyInvoiceToAsset() {
+        var invoice = state.invoices.find(function (item) {
+            return String(item.id) === document.getElementById('assetInvoice').value;
+        });
+        if (!invoice) return;
+        document.getElementById('assetAcquisition').value = String(invoice.invoice_date || '').slice(0, 10);
+        document.getElementById('assetNet').value = String(invoice.net_amount || '0.00').replace('.', ',');
+        document.getElementById('assetGross').value = String(invoice.gross_amount || '0.00').replace('.', ',');
+        document.getElementById('assetDeductibleTax').value = '0,00';
+        document.getElementById('assetNonDeductibleTax').value = String(invoice.tax_amount || '0.00').replace('.', ',');
+    }
+
+    function applyBookingToAsset() {
+        var booking = state.bookings.find(function (item) {
+            return String(item.id) === document.getElementById('assetSourceBooking').value;
+        });
+        if (!booking) return;
+        document.getElementById('assetAcquisition').value = String(booking.payment_date || booking.booking_date || '').slice(0, 10);
+        document.getElementById('assetNet').value = String(booking.net_amount || '0.00').replace('.', ',');
+        document.getElementById('assetGross').value = String(booking.gross_amount || '0.00').replace('.', ',');
+        document.getElementById('assetDeductibleTax').value = String(booking.tax_amount || '0.00').replace('.', ',');
+        document.getElementById('assetName').value = String(booking.description || '');
+    }
+
+    function assetInput() {
+        return {
+            chart_of_accounts_id: state.taxChartId,
+            name: document.getElementById('assetName').value.trim(),
+            description: document.getElementById('assetDescription').value.trim(),
+            category_id: integer(document.getElementById('assetCategory').value),
+            invoice_link_id: document.getElementById('assetInvoice').value || null,
+            source_booking_id: document.getElementById('assetSourceBooking').value || null,
+            voucher_id: document.getElementById('assetVoucher').value || null,
+            acquisition_date: document.getElementById('assetAcquisition').value,
+            commissioning_date: document.getElementById('assetCommissioning').value,
+            location: document.getElementById('assetLocation').value.trim(),
+            serial_number: document.getElementById('assetSerial').value.trim(),
+            manufacturer: document.getElementById('assetManufacturer').value.trim(),
+            acquisition_cost_net: decimal(document.getElementById('assetNet').value),
+            acquisition_incidental_costs: decimal(document.getElementById('assetIncidental').value),
+            discounts: decimal(document.getElementById('assetDiscount').value),
+            deductible_input_tax: decimal(document.getElementById('assetDeductibleTax').value),
+            non_deductible_input_tax: decimal(document.getElementById('assetNonDeductibleTax').value),
+            acquisition_cost_gross: decimal(document.getElementById('assetGross').value),
+            is_independently_usable: document.getElementById('assetIndependent').checked,
+            is_movable: document.getElementById('assetMovable').checked,
+            is_depreciable: document.getElementById('assetDepreciable').checked,
+            computer_rule_applied: document.getElementById('assetComputerRule').checked,
+            use_pool: document.getElementById('assetPool').checked,
+            depreciation_method: document.getElementById('assetMethod').value,
+            useful_life_months: integer(document.getElementById('assetLife').value)
+        };
+    }
+
+    async function calculateAssetProposal() {
+        var preview = document.getElementById('assetProposal');
+        preview.textContent = 'Prüfung läuft…';
+        try {
+            var data = await request('asset_proposal', { method: 'POST', body: assetInput() });
+            document.getElementById('assetMethod').value = data.proposal.recommendation.recommended_method;
+            document.getElementById('assetLife').value = data.proposal.recommendation.recommended_method === 'IMMEDIATE_SPECIAL'
+                ? data.proposal.rule.computer_useful_life_months
+                : document.getElementById('assetLife').value;
+            preview.innerHTML = '<strong>' + escapeHtml(data.proposal.recommendation.recommended_method) +
+                '</strong><div>' + escapeHtml(data.proposal.recommendation.reason) + '</div><div>Abschreibungsgrundlage: ' +
+                money(data.proposal.depreciable_basis) + ' · Regel ' + escapeHtml(data.proposal.rule.version) + '</div>';
+        } catch (error) { preview.textContent = error.message; }
+    }
+
+    async function saveAsset() {
+        try {
+            await request('assets', { method: 'POST', body: assetInput() });
+            adminCloseModal(); notify('success', 'Wirtschaftsgut wurde erfasst.'); await reload();
+        } catch (error) { notify('error', error.message); }
+    }
+
+    async function assetDetail(id) {
+        try {
+            var data = await requestWithUrl(endpoint('assets') + '/' + encodeURIComponent(id));
+            var asset = data.asset;
+            adminOpenModal(asset.asset_number + ' · ' + asset.name, definition([
+                ['Kategorie', asset.category_name],
+                ['Anschaffung', dateLabel(asset.acquisition_date)],
+                ['Inbetriebnahme', dateLabel(asset.commissioning_date)],
+                ['Anschaffungskosten', money(asset.depreciable_basis)],
+                ['Methode', assetMethodLabel(asset.depreciation_method)],
+                ['Nutzungsdauer', asset.useful_life_months + ' Monate'],
+                ['Restbuchwert', money((asset.acquisitions || []).length ? asset.opening_book_value : asset.depreciable_basis)],
+                ['Status', asset.status],
+                ['Regelbasis', asset.source_rule_reference || 'Nicht dokumentiert']
+            ]) + '<h3 style="margin-top:1rem">AfA-Verlauf</h3>' +
+                ((asset.depreciations || []).length ? '<ul>' + asset.depreciations.map(function (item) {
+                    return '<li>' + Number(item.fiscal_year) + ' · ' + money(item.depreciation_amount) + ' · Rest ' + money(item.book_value) + '</li>';
+                }).join('') + '</ul>' : '<p class="acc-muted">Noch keine AfA gebucht.</p>'), {
+                type: 'form',
+                buttons: canManage && asset.status !== 'DISPOSED' ? [
+                    { label: 'Anlagenabgang', variant: 'danger', onClick: function () { disposalDialog(asset); } },
+                    { label: 'Schließen', variant: 'secondary', onClick: adminCloseModal }
+                ] : [{ label: 'Schließen', variant: 'secondary', onClick: adminCloseModal }]
+            });
+        } catch (error) { notify('error', error.message); }
+    }
+
+    function createAssetCategory() {
+        var body = '<div class="acc-modal-grid">' +
+            modalInput('assetCategoryCode', 'Code') + modalInput('assetCategoryName', 'Bezeichnung') +
+            modalInput('assetCategoryLife', 'Standard-Nutzungsdauer Monate') + modalInput('assetCategoryAfa', 'AfA-Tabellenreferenz') +
+            '<label class="acc-inline"><input type="checkbox" id="assetCategoryMovable" checked> Beweglich</label>' +
+            '<label class="acc-inline"><input type="checkbox" id="assetCategoryDepreciable" checked> Abnutzbar</label>' +
+            '<label class="acc-inline"><input type="checkbox" id="assetCategoryComputer"> Computer-Sonderregel möglich</label>' +
+            selectField('assetCategoryAccount', 'AfA-Konto', state.accounts.filter(activeAccount).map(optionAccount).join(''), '') +
+            selectField('assetCategoryEur', 'AfA-EÜR-Kategorie', state.categories.filter(activeCategory).map(optionCategory).join(''), '') +
+            selectField('assetCategoryDisposalAccount', 'Abgangskonto', state.accounts.filter(activeAccount).map(optionAccount).join(''), '') +
+            selectField('assetCategoryDisposalGain', 'EÜR-Kategorie Veräußerungsgewinn', state.categories.filter(activeCategory).map(optionCategory).join(''), '') +
+            selectField('assetCategoryDisposalLoss', 'EÜR-Kategorie Veräußerungsverlust', state.categories.filter(activeCategory).map(optionCategory).join(''), '') +
+            '</div>';
+        adminOpenModal('Anlagenkategorie anlegen', body, { type: 'form', buttons: [
+            { label: 'Speichern', variant: 'primary', onClick: async function () {
+                try {
+                    await request('asset_categories', { method: 'POST', body: {
+                        code: document.getElementById('assetCategoryCode').value.trim(),
+                        name: document.getElementById('assetCategoryName').value.trim(),
+                        default_useful_life_months: document.getElementById('assetCategoryLife').value || null,
+                        afa_table_reference: document.getElementById('assetCategoryAfa').value.trim(),
+                        account_id: integer(document.getElementById('assetCategoryAccount').value),
+                        depreciation_eur_category_id: integer(document.getElementById('assetCategoryEur').value),
+                        disposal_account_id: integer(document.getElementById('assetCategoryDisposalAccount').value),
+                        disposal_gain_eur_category_id: integer(document.getElementById('assetCategoryDisposalGain').value),
+                        disposal_loss_eur_category_id: integer(document.getElementById('assetCategoryDisposalLoss').value),
+                        is_movable: document.getElementById('assetCategoryMovable').checked ? 1 : 0,
+                        is_depreciable: document.getElementById('assetCategoryDepreciable').checked ? 1 : 0,
+                        supports_computer_rule: document.getElementById('assetCategoryComputer').checked ? 1 : 0
+                    } });
+                    adminCloseModal(); notify('success', 'Anlagenkategorie gespeichert.'); await reload();
+                } catch (error) { notify('error', error.message); }
+            } },
+            { label: 'Abbrechen', variant: 'secondary', onClick: adminCloseModal }
+        ] });
+        document.querySelectorAll('[data-edit-asset-category]').forEach(function (button) {
+            button.addEventListener('click', function () {
+                var category = state.assetCategories.find(function (item) {
+                    return Number(item.id) === Number(button.dataset.editAssetCategory);
+                });
+                if (category) editAssetCategory(category);
+            });
+        });
+    }
+
+    function editAssetCategory(category) {
+        var body = '<div class="acc-modal-grid">' +
+            '<label class="acc-field"><span class="acc-label">Bezeichnung</span><input class="acc-input" id="editAssetCategoryName" value="' + escapeHtml(category.name) + '"></label>' +
+            '<label class="acc-field"><span class="acc-label">Standard-Nutzungsdauer Monate</span><input class="acc-input" id="editAssetCategoryLife" value="' + escapeHtml(category.default_useful_life_months || '') + '"></label>' +
+            selectField('editAssetCategoryAccount', 'AfA-Konto', '<option value="">Nicht zugeordnet</option>' + state.accounts.filter(activeAccount).map(optionAccount).join(''), category.account_id) +
+            selectField('editAssetCategoryEur', 'AfA-EÜR-Kategorie', '<option value="">Nicht zugeordnet</option>' + state.categories.filter(activeCategory).map(optionCategory).join(''), category.depreciation_eur_category_id) +
+            selectField('editAssetDisposalAccount', 'Abgangskonto', '<option value="">Nicht zugeordnet</option>' + state.accounts.filter(activeAccount).map(optionAccount).join(''), category.disposal_account_id) +
+            selectField('editAssetDisposalGain', 'Gewinnkategorie', '<option value="">Nicht zugeordnet</option>' + state.categories.filter(activeCategory).map(optionCategory).join(''), category.disposal_gain_eur_category_id) +
+            selectField('editAssetDisposalLoss', 'Verlustkategorie', '<option value="">Nicht zugeordnet</option>' + state.categories.filter(activeCategory).map(optionCategory).join(''), category.disposal_loss_eur_category_id) +
+            '</div>';
+        adminOpenModal('Anlagenkategorie bearbeiten', body, { type: 'form', buttons: [
+            { label: 'Speichern', variant: 'primary', onClick: async function () {
+                try {
+                    await request('asset_category_update', { method: 'PATCH', replacements: { id: category.id }, body: {
+                        name: document.getElementById('editAssetCategoryName').value.trim(),
+                        default_useful_life_months: document.getElementById('editAssetCategoryLife').value || null,
+                        account_id: document.getElementById('editAssetCategoryAccount').value || null,
+                        depreciation_eur_category_id: document.getElementById('editAssetCategoryEur').value || null,
+                        disposal_account_id: document.getElementById('editAssetDisposalAccount').value || null,
+                        disposal_gain_eur_category_id: document.getElementById('editAssetDisposalGain').value || null,
+                        disposal_loss_eur_category_id: document.getElementById('editAssetDisposalLoss').value || null
+                    } });
+                    adminCloseModal(); notify('success', 'Anlagenkategorie aktualisiert.'); await reload();
+                } catch (error) { notify('error', error.message); }
+            } },
+            { label: 'Abbrechen', variant: 'secondary', onClick: adminCloseModal }
+        ] });
+    }
+
+    async function depreciationRunDialog() {
+        var year = Number(state.filters.year);
+        var body = '<div class="acc-field"><span class="acc-label">Steuerjahr</span><input class="acc-input" id="assetRunYear" type="number" value="' + year + '"></div><div id="assetRunPreview" class="acc-alert" style="margin-top:.75rem">AfA-Lauf berechnen und Vorschau prüfen.</div>';
+        adminOpenModal('AfA-Lauf', body, { type: 'form', buttons: [
+            { label: 'Vorschau', variant: 'secondary', onClick: async function () {
+                try {
+                    var data = await requestWithUrl(endpoint('asset_depreciation_preview') + '?chart_id=' + state.taxChartId + '&year=' + document.getElementById('assetRunYear').value);
+                    document.getElementById('assetRunPreview').innerHTML = '<strong>' + data.items.length + ' Positionen · ' + money(data.total_amount) + '</strong>' +
+                        (data.errors.length ? '<ul><li class="acc-negative">' + data.errors.map(function (item) { return escapeHtml(item.message); }).join('</li><li class="acc-negative">') + '</li></ul>' : '<p class="acc-positive">Keine blockierenden Fehler.</p>');
+                } catch (error) { document.getElementById('assetRunPreview').textContent = error.message; }
+            } },
+            { label: 'Abschließen & buchen', variant: 'primary', onClick: async function () {
+                var selectedYear = Number(document.getElementById('assetRunYear').value);
+                adminOpenModal('AfA-Lauf abschließen?', '<p>Die AfA-Buchungen werden einmalig erzeugt. Wiederholungen werden erkannt.</p>', { type: 'form', buttons: [
+                    { label: 'Abschließen', variant: 'primary', onClick: async function () {
+                        try {
+                            await request('asset_depreciation_post', { method: 'POST', body: {
+                                chart_id: state.taxChartId,
+                                year: selectedYear
+                            } });
+                            adminCloseModal(); notify('success', 'AfA-Lauf abgeschlossen.'); await reload();
+                        } catch (error) { notify('error', error.message); }
+                    } },
+                    { label: 'Abbrechen', variant: 'secondary', onClick: adminCloseModal }
+                ] });
+            } },
+            { label: 'Schließen', variant: 'secondary', onClick: adminCloseModal }
+        ] });
+    }
+
+    function disposalDialog(asset) {
+        var body = '<div class="acc-modal-grid">' + modalDate('disposalDate', 'Abgangsdatum', today()) +
+            '<label class="acc-field"><span class="acc-label">Abgangsart</span><select class="acc-select" id="disposalType"><option value="SALE">Verkauf</option><option value="SCRAP">Verschrottung</option><option value="LOSS">Verlust</option><option value="PRIVATE_WITHDRAWAL">Private Entnahme</option><option value="OTHER">Sonstiger Abgang</option></select></label>' +
+            modalMoney('disposalProceeds', 'Veräußerungserlös', '0.00') +
+            '<label class="acc-inline"><input type="checkbox" id="disposalVatReviewed"> USt-Folgen geprüft</label></div><div id="disposalPreview" class="acc-alert">Abgangsvorschau prüfen.</div>';
+        adminOpenModal('Anlagenabgang', body, { type: 'form', buttons: [
+            { label: 'Vorschau', variant: 'secondary', onClick: async function () {
+                try {
+                    var data = await request('asset_disposal_preview', { method: 'POST', replacements: { id: asset.id }, body: disposalInput() });
+                    document.getElementById('disposalPreview').textContent =
+                        'Restbuchwert ' + money(data.disposal.book_value) + ' · Rest-AfA ' + money(data.disposal.final_depreciation_amount) +
+                        ' · Gewinn/Verlust ' + money(data.disposal.gain_loss_amount);
+                } catch (error) { document.getElementById('disposalPreview').textContent = error.message; }
+            } },
+            { label: 'Abgang buchen', variant: 'danger', onClick: async function () {
+                try {
+                    await request('asset_dispose', { method: 'POST', replacements: { id: asset.id }, body: disposalInput() });
+                    adminCloseModal(); notify('success', 'Anlagenabgang wurde erfasst.'); await reload();
+                } catch (error) { notify('error', error.message); }
+            } },
+            { label: 'Abbrechen', variant: 'secondary', onClick: adminCloseModal }
+        ] });
+    }
+
+    function disposalInput() {
+        return {
+            disposal_date: document.getElementById('disposalDate').value,
+            disposal_type: document.getElementById('disposalType').value,
+            disposal_proceeds: decimal(document.getElementById('disposalProceeds').value),
+            vat_effects_reviewed: document.getElementById('disposalVatReviewed').checked
+        };
+    }
+
     function taxExportsView() {
             var year = Number(state.filters.year);
             var chartOptions = state.charts.map(function (chart) {
@@ -1931,6 +2326,7 @@
             case 'income': bookingTable('INCOME'); break;
             case 'expenses': bookingTable('EXPENSE'); break;
             case 'invoices': invoicesView(); break;
+            case 'assets': assetsView(); break;
             case 'accounts': accountsView(); break;
             case 'periods': periodsView(); break;
             case 'vouchers': vouchersView(); break;
