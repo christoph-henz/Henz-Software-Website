@@ -20,6 +20,7 @@ $expectedRoutes = [
     '/finance/accounting/income',
     '/finance/accounting/expenses',
     '/finance/accounting/invoices',
+    '/finance/accounting/assets',
     '/finance/accounting/accounts',
     '/finance/accounting/periods',
     '/finance/accounting/vouchers',
@@ -32,7 +33,7 @@ foreach ($expectedRoutes as $route) {
 }
 
 $config = require $root . '/public/ui/_config/operations/admin-accounting.php';
-uiAssert(count($config['sections']) === 11, 'Accounting navigation must expose tax exports and all required sections.');
+uiAssert(count($config['sections']) === 12, 'Accounting navigation must expose assets, tax exports and all required sections.');
 foreach (['bookings', 'payments', 'invoices', 'accounts', 'periods', 'vouchers', 'eur_report'] as $endpoint) {
     uiAssert(isset($config['api'][$endpoint]), 'Missing API configuration: ' . $endpoint);
 }
@@ -64,6 +65,10 @@ uiAssert(str_contains($js, 'Rumpfperioden sind zulässig'), 'Period UI must adve
 uiAssert(str_contains($js, 'SMALL_BUSINESS'), 'Accounting UI must support the small-business VAT regime.');
 uiAssert(str_contains($js, 'Kleinunternehmerregelung nach § 19 UStG'), 'Small-business VAT handling must be explained in the UI.');
 uiAssert(str_contains($js, 'Später zuordnen'), 'Incoming invoices must allow unclassified accounts and EÜR categories.');
+uiAssert(str_contains($js, 'function assetsView'), 'Accounting UI must render the fixed asset register.');
+uiAssert(str_contains($js, 'depreciationRunDialog'), 'Asset UI must provide a controlled depreciation run.');
+uiAssert(str_contains($js, 'assetSourceBooking'), 'Assets must be importable from existing bookings.');
+uiAssert(str_contains($js, 'editAssetCategory'), 'Seeded asset categories must be editable for account and EÜR mappings.');
 uiAssert(str_contains($js, 'taxExportsView'), 'Accounting UI must render the tax export area.');
 uiAssert(str_contains($js, 'taxPeriodSelections'), 'Tax exports must select accounting periods instead of manual dates.');
 uiAssert(!str_contains($js, 'id=\"taxFrom\"'), 'Tax export UI must not require manual date fields.');

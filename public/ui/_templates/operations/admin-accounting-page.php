@@ -12,6 +12,7 @@ $activeTitle = [
     'income' => 'Einnahmen',
     'expenses' => 'Ausgaben',
     'invoices' => 'Rechnungen und Zahlungen',
+    'assets' => 'Anlagenverzeichnis',
     'accounts' => 'Kontenverwaltung SKR04',
     'periods' => 'Buchungsperioden',
     'vouchers' => 'Buchungsbelege',

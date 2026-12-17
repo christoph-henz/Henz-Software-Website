@@ -35,6 +35,9 @@ final class Database
     public function transaction(Closure $callback, ?string $connection = null): mixed
     {
         $pdo = $this->connection($connection);
+        if ($pdo->inTransaction()) {
+            return $callback($pdo);
+        }
         $pdo->beginTransaction();
 
         try {
