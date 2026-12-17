@@ -23,3 +23,4 @@ composer.lock
 /public/ui/_assets/images/*.webp
 
 /storage/media/**
+/storage/accounting/**

@@ -47,7 +47,6 @@ final class AppointmentsPageController
         $config['can_view_appointments'] = $canView;
         $config['can_manage_appointments'] = $canManage;
         $config['can_storno_appointments'] = $canStorno;
-        $config['can_storno_appointments'] = $canStorno;
         $config['initial_appointment_id'] = $bookingId;
 
         return $this->render('admin-appointments-page.php', [
