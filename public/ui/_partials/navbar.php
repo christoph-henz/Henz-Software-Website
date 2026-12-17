@@ -33,6 +33,7 @@ $renderNavItems = static function (array $items): string {
         if (is_array($children) && $children !== []) {
             $html .= '<li class="has-submenu relative md:group">';
             $html .= '<button class="gb-nav-link gb-submenu-toggle inline-flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-md font-normal transition-colors duration-200 focus-visible:outline-none md:w-auto md:justify-start md:px-0 md:py-0" type="button" aria-expanded="false">';
+            $html .= '<button class="gb-nav-link gb-submenu-toggle inline-flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-md font-normal transition-colors duration-200 focus-visible:outline-none md:w-auto md:justify-start md:px-0 md:py-0" type="button" aria-expanded="false">';
             $html .= '<span>' . $label . '</span>';
             $html .= '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="gb-caret h-4 w-4 transition-transform duration-200" data-caret="true" aria-hidden="true"><path fill-rule="evenodd" d="M5.23 7.21a.75.75 0 0 1 1.06.02L10 11.168l3.71-3.938a.75.75 0 1 1 1.08 1.04l-4.25 4.5a.75.75 0 0 1-1.08 0l-4.25-4.5a.75.75 0 0 1 .02-1.06Z" clip-rule="evenodd" /></svg>';
             $html .= '</button>';
@@ -49,6 +50,7 @@ $renderNavItems = static function (array $items): string {
             continue;
         }
 
+        $html .= '<li><a href="' . $href . '" class="gb-nav-link block rounded-lg px-3 py-2 text-md font-normal transition-colors duration-200 focus-visible:outline-none md:px-0 md:py-0">' . $label . '</a></li>';
         $html .= '<li><a href="' . $href . '" class="gb-nav-link block rounded-lg px-3 py-2 text-md font-normal transition-colors duration-200 focus-visible:outline-none md:px-0 md:py-0">' . $label . '</a></li>';
     }
 
@@ -70,15 +72,19 @@ $renderNavItems = static function (array $items): string {
                 <polyline points="4 17 10 11 4 5"></polyline>
                 <line x1="12" x2="20" y1="19" y2="19"></line>
             </svg><span class="text-2xl font-bold tracking-tight"
+            </svg><span class="text-2xl font-bold tracking-tight"
                 data-fg-d3bl16="0.8:1.32440:/src/app/App.tsx:180:13:6232:252:e:span:te" data-fgid-d3bl16=":r5:"
                 style="font-family: &quot;JetBrains Mono&quot;, monospace; color: var(--foreground);"><?= $note; ?><span
                     data-fg-d3bl18="0.8:1.32440:/src/app/App.tsx:184:23:6419:45:e:span:t" data-fgid-d3bl18=":r6:"
+                    style="color: rgb(0, 200, 255);">.de</span></span></a>
+        <nav class="gb-nav gb-nav-surface absolute left-4 right-4 top-[4.5rem] hidden rounded-2xl bg-white/90 p-4 shadow-2xl backdrop-blur-md md:static md:block md:rounded-none md:border-0 md:bg-transparent md:p-0 md:shadow-none">
                     style="color: rgb(0, 200, 255);">.de</span></span></a>
         <nav class="gb-nav gb-nav-surface absolute left-4 right-4 top-[4.5rem] hidden rounded-2xl bg-white/90 p-4 shadow-2xl backdrop-blur-md md:static md:block md:rounded-none md:border-0 md:bg-transparent md:p-0 md:shadow-none">
             <ul class="flex flex-col gap-2 md:flex-row md:items-center md:gap-8" role="menubar">
                 <?= $renderNavItems($visibleNavItems); ?>
             </ul>
         </nav>
+        <div class="hidden md:flex mx-5 items-center gap-3"
         <div class="hidden md:flex mx-5 items-center gap-3"
             data-fg-d3bl24="0.8:1.32440:/src/app/App.tsx:203:11:7084:1386:e:div:ete" data-fgid-d3bl24=":rd:"><button
                 class="px-5 py-2 text-sm font-semibold rounded transition-all duration-200"

@@ -14,6 +14,7 @@ use App\Core\Logging\Logger;
 use App\Services\ClientFieldEncryptionService;
 use App\Services\ContractPdfService;
 use App\Services\EmailAutomationService;
+use App\Services\EmailAutomationService;
 use App\Services\EmailLogPrivacyService;
 use App\Services\FormRecordValidationService;
 use App\Services\FormTemplatePdfService;
@@ -1378,12 +1379,18 @@ final class ClientAdminController extends BaseApiController
             'client_id' => $clientId,
         ]);
 
+        $mailDispatch = app(EmailAutomationService::class)->dispatch('invoice.created', [
+            'invoice_id' => $invoiceId,
+            'client_id' => $clientId,
+        ]);
+
         return $this->ok([
             'invoice' => is_array($invoice) ? $invoice : ['id' => $invoiceId],
             'pdf_export' => [
                 'generated' => is_array($pdfMeta),
                 'relative_path' => is_array($pdfMeta) ? (string) ($pdfMeta['relative_path'] ?? '') : null,
             ],
+            'email_dispatch' => $mailDispatch,
             'email_dispatch' => $mailDispatch,
         ], 201);
     }
@@ -1675,6 +1682,38 @@ final class ClientAdminController extends BaseApiController
         ]);
     }
 
+    public function ticketsSummary(Request $request): Response
+    {
+        if (!$this->canViewClients($request)) {
+            return $this->fail('Forbidden', 403, [
+                'permission' => ['insufficient_role'],
+            ]);
+        }
+
+        if (!$this->isTicketsTableAvailable()) {
+            return $this->ok(['summary' => ['open_count' => 0]]);
+        }
+
+        $rows = db('tickets')
+            ->select(['status'])
+            ->get();
+
+        $closedStatuses = ['closed', 'resolved', 'cancelled', 'archived'];
+        $openCount = 0;
+        foreach ((array) $rows as $row) {
+            $status = strtolower(trim((string) ($row['status'] ?? '')));
+            if ($status !== '' && !in_array($status, $closedStatuses, true)) {
+                $openCount++;
+            }
+        }
+
+        return $this->ok([
+            'summary' => [
+                'open_count' => $openCount,
+            ],
+        ]);
+    }
+
     public function tickets(Request $request): Response
     {
         if (!$this->canViewClients($request)) {
@@ -1918,6 +1957,26 @@ final class ClientAdminController extends BaseApiController
         $updated = db('tickets')->where('id', $ticketId)->first();
         $clientId = (int) (($updated['client_id'] ?? $row['client_id'] ?? 0));
         $client = $clientId > 0 ? $this->fetchClient($clientId) : null;
+
+        if ($oldStatus !== $newStatus) {
+            if (
+                $oldStatus === 'new'
+                && in_array($newStatus, ['open', 'in_progress'], true)
+            ) {
+                app(EmailAutomationService::class)->dispatch('ticket.opened', [
+                    'client_id' => $clientId,
+                ]);
+            }
+
+            if (
+                in_array($oldStatus, ['open', 'in_progress'], true)
+                && in_array($newStatus, ['resolved', 'closed'], true)
+            ) {
+                app(EmailAutomationService::class)->dispatch('ticket.closed', [
+                    'client_id' => $clientId,
+                ]);
+            }
+        }
 
         if ($oldStatus !== $newStatus) {
             if (
