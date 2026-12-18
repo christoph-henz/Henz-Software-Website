@@ -1969,7 +1969,10 @@
                 try {
                     var data = await requestWithUrl(endpoint('asset_depreciation_preview') + '?chart_id=' + state.taxChartId + '&year=' + document.getElementById('assetRunYear').value);
                     document.getElementById('assetRunPreview').innerHTML = '<strong>' + data.items.length + ' Positionen · ' + money(data.total_amount) + '</strong>' +
-                        (data.errors.length ? '<ul><li class="acc-negative">' + data.errors.map(function (item) { return escapeHtml(item.message); }).join('</li><li class="acc-negative">') + '</li></ul>' : '<p class="acc-positive">Keine blockierenden Fehler.</p>');
+                        (data.errors.length ? '<ul><li class="acc-negative">' + data.errors.map(function (item) { return escapeHtml(item.message); }).join('</li><li class="acc-negative">') +
+                            '</li></ul><button type="button" class="acc-btn acc-btn--secondary acc-btn--small" id="openAssetCategoryMappings">Kategorien zuordnen</button>' : '<p class="acc-positive">Keine blockierenden Fehler.</p>');
+                    var mappingButton = document.getElementById('openAssetCategoryMappings');
+                    if (mappingButton) mappingButton.addEventListener('click', createAssetCategory);
                 } catch (error) { document.getElementById('assetRunPreview').textContent = error.message; }
             } },
             { label: 'Abschließen & buchen', variant: 'primary', onClick: async function () {

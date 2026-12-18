@@ -64,6 +64,40 @@ final class AssetCategoryRepository extends AccountingRepository
         return (int) $this->pdo()->lastInsertId();
     }
 
+    public function accountingIdsForMethod(
+        int $categoryId,
+        string $method,
+        AccountingAccessContext $access
+    ): array {
+        $this->requireView($access);
+        $category = $this->find($categoryId, $access);
+        if ($category === null) {
+            return ['account_id' => 0, 'eur_category_id' => 0];
+        }
+        $overrideNumber = match ($method) {
+            'IMMEDIATE_GWG' => '6260',
+            'POOL' => '6262',
+            default => null,
+        };
+        $accountId = (int) ($category['account_id'] ?? 0);
+        if ($overrideNumber !== null) {
+            $statement = $this->pdo()->prepare(
+                'SELECT id FROM accounting_accounts
+                 WHERE account_number = :number
+                 ORDER BY id DESC LIMIT 1'
+            );
+            $statement->execute([':number' => $overrideNumber]);
+            $resolved = (int) $statement->fetchColumn();
+            if ($resolved > 0) {
+                $accountId = $resolved;
+            }
+        }
+        return [
+            'account_id' => $accountId,
+            'eur_category_id' => (int) ($category['depreciation_eur_category_id'] ?? 0),
+        ];
+    }
+
     public function update(int $id, array $data, AccountingAccessContext $access): void
     {
         $this->requireManage($access);

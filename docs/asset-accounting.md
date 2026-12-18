@@ -59,10 +59,12 @@ Ein AfA-Lauf erzeugt je Anlage eine eindeutige Quelle
 Quelle erkannt. Jede gebuchte AfA verwendet Konto und EÜR-Kategorie der
 Anlagenkategorie und läuft über den bestehenden `AccountingService`.
 
-Die Aktivierung einer Eingangsrechnung oder Buchung wird blockiert, wenn bereits
-eine gebuchte Betriebsausgabenzahlung vorliegt. Der historische Vorgang muss
-dann nachvollziehbar storniert oder umklassifiziert werden; er wird nie
-stillschweigend geändert.
+Bei expliziter Aktivierung vorhandener Eingangsrechnungen oder Buchungen werden
+bereits gebuchte Betriebsausgabezahlungen durch eine
+eindeutige Gegenbuchung umklassifiziert. Zahlung und Rechnungsstatus bleiben
+erhalten; zukünftige Zahlungen der aktivierten Rechnung werden nicht mehr als
+Betriebsausgabe gebucht. Der historische Vorgang wird dabei nicht stillschweigend
+überschrieben.
 
 ## AfA-Lauf
 
@@ -99,6 +101,10 @@ Anlagenabgänge löschen keine historischen Daten.
 - `accounting_asset_depreciations`
 - `accounting_asset_disposals`
 - `accounting_asset_audit_log`
+
+`migration_0023_map_asset_categories.sql` ordnet die Standardkategorien
+idempotent den vorhandenen SKR04-AfA-Konten 6220/6222 und der EÜR-Kategorie
+`DEPRECIATION` zu. GWG verwendet beim AfA-Lauf Konto 6260, Sammelposten 6262.
 
 ## API
 

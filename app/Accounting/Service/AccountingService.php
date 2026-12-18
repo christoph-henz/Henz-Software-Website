@@ -237,6 +237,69 @@ final class AccountingService
         });
     }
 
+    public function reverseForAssetCapitalization(
+        int $bookingId,
+        string $date,
+        string $reason,
+        AccountingAccessContext $access
+    ): array {
+        if (!$this->isDate($date) || trim($reason) === '') {
+            throw new HttpException('A reversal date and reason are required', 422);
+        }
+        return $this->db->transaction(function () use ($bookingId, $date, $reason, $access): array {
+            $original = $this->bookings->find($bookingId, $access, true);
+            if ($original === null || (string) $original['status'] !== 'POSTED') {
+                throw new HttpException('Only posted payment bookings can be capitalized', 409);
+            }
+            $source = 'asset-capitalization:' . $bookingId;
+            if ($this->bookings->findBySource('asset_capitalization', $source, $access) !== null) {
+                return $this->bookings->findBySource('asset_capitalization', $source, $access) ?? [];
+            }
+            $period = $this->catalog->periodForDate($date, $access);
+            if ($period === null || (string) $period['status'] !== 'OPEN') {
+                throw new HttpException('No open accounting period for asset capitalization', 409);
+            }
+            $entries = array_map(static fn (array $entry): array => [
+                'account_id' => (int) $entry['account_id'],
+                'side' => $entry['side'] === 'DEBIT' ? 'CREDIT' : 'DEBIT',
+                'amount' => (string) $entry['amount'],
+                'tax_key_id' => $entry['tax_key_id'] ?? null,
+                'eur_category_id' => $entry['eur_category_id'] ?? null,
+                'description' => 'Aktivierung statt sofortiger Betriebsausgabe',
+            ], $original['entries']);
+            $id = $this->bookings->insert([
+                'booking_number' => $this->bookings->reserveNumber((int) $period['year']),
+                'booking_date' => $date,
+                'voucher_date' => (string) $original['voucher_date'],
+                'payment_date' => $date,
+                'description' => 'Korrekturbuchung Aktivierung: ' . $reason,
+                'booking_type' => (string) $original['booking_type'],
+                'status' => 'POSTED',
+                'net_amount' => (string) $original['net_amount'],
+                'tax_amount' => (string) $original['tax_amount'],
+                'gross_amount' => (string) $original['gross_amount'],
+                'currency_code' => (string) $original['currency_code'],
+                'tax_key_id' => $original['tax_key_id'] ?? null,
+                'account_id' => $original['account_id'] ?? null,
+                'eur_category_id' => $original['eur_category_id'] ?? null,
+                'period_id' => (int) $period['id'],
+                'voucher_id' => $original['voucher_id'] ?? null,
+                'invoice_link_id' => $original['invoice_link_id'] ?? null,
+                'source_type' => 'asset_capitalization',
+                'source_reference' => $source,
+                'source_id' => $bookingId,
+                'reverses_booking_id' => $bookingId,
+            ], $entries, $access);
+            $this->bookings->updateStatus(
+                $bookingId,
+                'CANCELLED',
+                $access,
+                'Als Anlagevermögen aktiviert'
+            );
+            return $this->bookings->find($id, $access) ?? [];
+        });
+    }
+
     public function importAccounts(int $chartId, array $rows, AccountingAccessContext $access): int
     {
         if ($rows === []) {

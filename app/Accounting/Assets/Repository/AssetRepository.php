@@ -162,6 +162,19 @@ final class AssetRepository extends AccountingRepository
         return (string) $statement->fetchColumn();
     }
 
+    public function findByInvoiceLink(int $invoiceLinkId, AccountingAccessContext $access): ?array
+    {
+        $this->requireView($access);
+        $statement = $this->pdo()->prepare(
+            'SELECT * FROM accounting_assets
+             WHERE invoice_link_id = :invoice_id AND status != "DISPOSED"
+             ORDER BY id DESC LIMIT 1'
+        );
+        $statement->execute([':invoice_id' => $invoiceLinkId]);
+        $row = $statement->fetch(PDO::FETCH_ASSOC);
+        return is_array($row) ? $row : null;
+    }
+
     public function updateStatus(
         int $assetId,
         string $status,

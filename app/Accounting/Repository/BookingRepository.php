@@ -101,6 +101,35 @@ final class BookingRepository extends AccountingRepository
         return $statement->fetchColumn() !== false;
     }
 
+    /** @return list<array<string, mixed>> */
+    public function postedPaymentBookingsForInvoice(
+        int $invoiceLinkId,
+        AccountingAccessContext $access
+    ): array {
+        $this->requireView($access);
+        $statement = $this->pdo()->prepare(
+            'SELECT b.*
+             FROM accounting_bookings b
+             INNER JOIN accounting_payments p ON p.id = b.source_id
+             WHERE b.invoice_link_id = :invoice_id
+               AND b.source_type = "payment"
+               AND b.status = "POSTED"
+               AND p.status = "SETTLED"
+             ORDER BY b.payment_date, b.id'
+        );
+        $statement->execute([':invoice_id' => $invoiceLinkId]);
+        $rows = $statement->fetchAll(PDO::FETCH_ASSOC);
+        $entries = $this->pdo()->prepare(
+            'SELECT * FROM accounting_booking_entries WHERE booking_id = :booking_id ORDER BY position, id'
+        );
+        foreach ($rows as &$row) {
+            $entries->execute([':booking_id' => $row['id']]);
+            $row['entries'] = $entries->fetchAll(PDO::FETCH_ASSOC);
+        }
+        unset($row);
+        return $rows;
+    }
+
     public function insert(array $data, array $entries, AccountingAccessContext $access): int
     {
         $this->requireManage($access);

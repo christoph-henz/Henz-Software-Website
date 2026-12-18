@@ -125,6 +125,23 @@ final class AssetAdminController extends BaseApiController
         ));
     }
 
+    public function migrationStatus(Request $request): Response
+    {
+        $pdo = app(\App\Core\Database\Database::class)->connection();
+        $statement = $pdo->prepare(
+            'SELECT COUNT(*) FROM information_schema.tables
+             WHERE table_schema = DATABASE()
+               AND table_name = "accounting_asset_categories"'
+        );
+        $statement->execute();
+        $hasTables = (int) $statement->fetchColumn() > 0;
+        return $this->ok([
+            'required_migrations' => $hasTables
+                ? ['migration_0023_map_asset_categories.sql']
+                : ['migration_0022_add_accounting_assets.sql', 'migration_0023_map_asset_categories.sql'],
+        ]);
+    }
+
     public function poolIndex(Request $request): Response
     {
         $chartId = (int) $request->query('chart_id', 0);

@@ -266,6 +266,7 @@ Router::group('/v1', function (RouterInstance $router): void {
         Router::post('/assets/categories', [AssetAdminController::class, 'categoryStore'])->name('api.v1.admin.accounting.assets.categories.create');
         Router::patch('/assets/categories/{id}', [AssetAdminController::class, 'categoryUpdate'])->name('api.v1.admin.accounting.assets.categories.update');
         Router::get('/assets/rules', [AssetAdminController::class, 'depreciationRules'])->name('api.v1.admin.accounting.assets.rules');
+        Router::get('/assets/migration-status', [AssetAdminController::class, 'migrationStatus'])->name('api.v1.admin.accounting.assets.migration_status');
         Router::get('/assets/runs/preview', [AssetAdminController::class, 'depreciationPreview'])->name('api.v1.admin.accounting.assets.runs.preview');
         Router::post('/assets/runs/post', [AssetAdminController::class, 'depreciationPost'])->name('api.v1.admin.accounting.assets.runs.post');
         Router::get('/assets/pools', [AssetAdminController::class, 'poolIndex'])->name('api.v1.admin.accounting.assets.pools');

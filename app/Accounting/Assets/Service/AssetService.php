@@ -14,6 +14,7 @@ use App\Accounting\Domain\AccountingAccessContext;
 use App\Accounting\Domain\Money;
 use App\Accounting\Repository\AccountingCatalogRepository;
 use App\Accounting\Repository\BookingRepository;
+use App\Accounting\Service\AccountingService;
 use App\Core\Database\Database;
 use App\Core\Exceptions\HttpException;
 
@@ -29,6 +30,7 @@ final class AssetService
         private readonly AssetAuditRepository $audit,
         private readonly AccountingCatalogRepository $catalog,
         private readonly BookingRepository $bookings,
+        private readonly AccountingService $accounting,
         private readonly DepreciationCalculator $calculator,
     ) {
     }
@@ -88,12 +90,16 @@ final class AssetService
         return $this->db->transaction(function () use ($input, $access, $proposal, $method): array {
             $chartId = (int) $input['chart_of_accounts_id'];
             $invoiceLinkId = (int) ($input['invoice_link_id'] ?? 0);
-            if ($invoiceLinkId > 0
-                && $this->bookings->hasSettledPaymentBookingForInvoice($invoiceLinkId, $access)) {
-                throw new HttpException(
-                    'The invoice already has a posted expense payment booking; reverse or reclassify it before capitalization',
-                    409
-                );
+            $capitalizationCorrections = [];
+            if ($invoiceLinkId > 0) {
+                foreach ($this->bookings->postedPaymentBookingsForInvoice($invoiceLinkId, $access) as $paymentBooking) {
+                    $capitalizationCorrections[] = $this->accounting->reverseForAssetCapitalization(
+                        (int) $paymentBooking['id'],
+                        (string) ($input['acquisition_date'] ?? $paymentBooking['payment_date']),
+                        'Aktivierung von Rechnung ' . (string) ($input['invoice_number'] ?? $invoiceLinkId),
+                        $access
+                    );
+                }
             }
             $sourceBookingId = (int) ($input['source_booking_id'] ?? 0);
             if ($sourceBookingId > 0) {
@@ -102,9 +108,11 @@ final class AssetService
                     throw new HttpException('Source booking not found', 422);
                 }
                 if ((string) $sourceBooking['status'] === 'POSTED') {
-                    throw new HttpException(
-                        'A posted operating-expense booking must be reversed before activation; historical postings are not silently changed',
-                        409
+                    $capitalizationCorrections[] = $this->accounting->reverseForAssetCapitalization(
+                        $sourceBookingId,
+                        (string) ($input['acquisition_date'] ?? $sourceBooking['payment_date'] ?? date('Y-m-d')),
+                        'Aktivierung aus Buchung ' . $sourceBooking['booking_number'],
+                        $access
                     );
                 }
             }
@@ -176,6 +184,9 @@ final class AssetService
             }
             $asset = $this->assets->find($assetId, $access);
             $this->audit->log('asset', $assetId, 'created', null, $asset, $access);
+            foreach ($capitalizationCorrections as $correction) {
+                $this->audit->log('asset', $assetId, 'expense_reversed_for_capitalization', null, $correction, $access);
+            }
             return $asset ?? [];
         });
     }

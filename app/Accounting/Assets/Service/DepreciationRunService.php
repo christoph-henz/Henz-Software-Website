@@ -76,7 +76,12 @@ final class DepreciationRunService
                 continue;
             }
             $category = $this->categories->find((int) $asset['category_id'], $access);
-            if ((int) ($category['account_id'] ?? 0) <= 0 || (int) ($category['depreciation_eur_category_id'] ?? 0) <= 0) {
+            $mapping = $this->categories->accountingIdsForMethod(
+                (int) $asset['category_id'],
+                (string) $asset['depreciation_method'],
+                $access
+            );
+            if ((int) $mapping['account_id'] <= 0 || (int) $mapping['eur_category_id'] <= 0) {
                 $errors[] = $this->error(
                     'MISSING_DEPRECIATION_MAPPING',
                     'Abschreibungskonto und EÜR-Kategorie fehlen für Anlage ' . $asset['asset_number'] . '.',
@@ -91,8 +96,8 @@ final class DepreciationRunService
                 'asset_number' => (string) $asset['asset_number'],
                 'asset_name' => (string) $asset['name'],
                 'category_id' => (int) $asset['category_id'],
-                'account_id' => (int) ($category['account_id'] ?? 0),
-                'eur_category_id' => (int) ($category['depreciation_eur_category_id'] ?? 0),
+                'account_id' => (int) $mapping['account_id'],
+                'eur_category_id' => (int) $mapping['eur_category_id'],
                 'depreciation_type' => $asset['depreciation_method'] === 'IMMEDIATE_GWG'
                     ? 'GWG_IMMEDIATE'
                     : ($asset['depreciation_method'] === 'IMMEDIATE_SPECIAL'

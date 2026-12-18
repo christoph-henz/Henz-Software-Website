@@ -11,6 +11,7 @@ use App\Accounting\Repository\AccountingCatalogRepository;
 use App\Accounting\Repository\BookingRepository;
 use App\Accounting\Repository\InvoiceLinkRepository;
 use App\Accounting\Repository\PaymentRepository;
+use App\Accounting\Assets\Repository\AssetRepository;
 use App\Accounting\Service\PaymentService;
 use App\Core\Database\ConnectionManager;
 use App\Core\Database\Database;
@@ -64,6 +65,9 @@ CREATE TABLE accounting_audit_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT, entity_type TEXT, entity_id INTEGER, action TEXT,
     before_data TEXT, after_data TEXT, actor_type TEXT, actor_user_id INTEGER, created_at TEXT
 );
+CREATE TABLE accounting_assets (
+    id INTEGER PRIMARY KEY, invoice_link_id INTEGER, status TEXT
+);
 SQL);
 
 $pdo->exec("INSERT INTO accounting_chart_of_accounts VALUES (4, 'SKR04', 'SKR04', '', 'STANDARD', 1, 1)");
@@ -82,7 +86,15 @@ $catalog = new AccountingCatalogRepository($database);
 $bookings = new BookingRepository($database);
 $invoices = new InvoiceLinkRepository($database);
 $payments = new PaymentRepository($database);
-$service = new PaymentService($database, $payments, $invoices, $bookings, $catalog, $audit);
+$service = new PaymentService(
+    $database,
+    $payments,
+    $invoices,
+    $bookings,
+    $catalog,
+    $audit,
+    new AssetRepository($database)
+);
 $access = AccountingAccessContext::user(1, ['finance.manage']);
 integrationAssert(
     $catalog->hasOverlappingPeriod(4, '2026-12-01', '2026-12-31', $access),
@@ -152,6 +164,24 @@ integrationAssert((string) $reversal['payment']['status'] === 'REVERSED', 'Payme
 integrationAssert((string) $pdo->query('SELECT payment_status FROM accounting_invoice_links WHERE id = 9')->fetchColumn() === 'PARTIALLY_PAID', 'Payment reversal must restore the open invoice amount.');
 integrationAssert(Money::fromDecimal($pdo->query('SELECT open_amount FROM accounting_invoice_links WHERE id = 9')->fetchColumn())->minorUnits === 5000, 'Payment reversal must restore the allocated amount.');
 integrationAssert((int) $pdo->query('SELECT COUNT(*) FROM accounting_bookings')->fetchColumn() === 3, 'Payment reversal must create one traceable counter-booking.');
+
+$pdo->exec("INSERT INTO accounting_invoice_links
+    VALUES (10, 'INCOMING', 'EUR', '200.00', '200.00', '0.00', 4, 3, 5, 6, '2026-12-01', NULL, 'ER-10',
+    'OPEN', 'OPEN', '2026-12-01 00:00:00')");
+$pdo->exec("INSERT INTO accounting_assets (id, invoice_link_id, status) VALUES (1, 10, 'ACTIVE')");
+$assetPayment = $service->record([
+    'source_reference' => 'bank:asset-payment',
+    'payment_date' => '2026-12-20',
+    'amount' => '200.00',
+    'currency_code' => 'EUR',
+    'direction' => 'OUTGOING',
+    'allocations' => [['invoice_link_id' => 10, 'amount' => '200.00']],
+], $access);
+integrationAssert((int) $assetPayment['id'] > 0, 'Asset invoice payment must still be recorded.');
+integrationAssert(
+    (int) $pdo->query("SELECT COUNT(*) FROM accounting_bookings WHERE source_reference = 'bank:asset-payment:10'")->fetchColumn() === 0,
+    'Capitalized asset payments must not create a duplicate operating expense.'
+);
 
 $pdo->exec("UPDATE accounting_chart_of_accounts SET vat_regime = 'SMALL_BUSINESS', is_vat_liable = 0 WHERE id = 4");
 try {

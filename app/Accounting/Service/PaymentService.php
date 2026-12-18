@@ -11,6 +11,7 @@ use App\Accounting\Repository\AccountingCatalogRepository;
 use App\Accounting\Repository\BookingRepository;
 use App\Accounting\Repository\InvoiceLinkRepository;
 use App\Accounting\Repository\PaymentRepository;
+use App\Accounting\Assets\Repository\AssetRepository;
 use App\Core\Database\Database;
 use App\Core\Exceptions\HttpException;
 
@@ -23,6 +24,7 @@ final class PaymentService
         private readonly BookingRepository $bookings,
         private readonly AccountingCatalogRepository $catalog,
         private readonly AccountingAuditRepository $audit,
+        private readonly AssetRepository $assets,
     ) {
     }
 
@@ -113,6 +115,18 @@ final class PaymentService
 
             foreach ($allocations as [$invoice, $amount]) {
                 $invoiceId = (int) $invoice['id'];
+                $asset = $this->assets->findByInvoiceLink($invoiceId, $access);
+                if ($asset !== null) {
+                    $remaining = Money::fromDecimal($invoice['open_amount'], $currency)->subtract($amount);
+                    $paymentStatus = $remaining->minorUnits === 0 ? 'PAID' : 'PARTIALLY_PAID';
+                    $this->invoices->markPaymentState($invoiceId, $remaining->decimal(), $paymentStatus, $access);
+                    $this->audit->log('payment', $paymentId, 'asset_invoice_payment_not_expensed', null, [
+                        'invoice_link_id' => $invoiceId,
+                        'asset_id' => (int) $asset['id'],
+                        'amount' => $amount->decimal(),
+                    ], $access);
+                    continue;
+                }
                 $accountId = (int) ($invoice['account_id'] ?? 0);
                 $categoryId = (int) ($invoice['eur_category_id'] ?? 0);
                 if ($accountId <= 0 || $categoryId <= 0) {
@@ -242,13 +256,18 @@ final class PaymentService
                 $source = (string) $payment['source_reference'] . ':' . $invoiceId;
                 $sourceBooking = $this->bookings->findBySource('payment', $source, $access);
                 if ($sourceBooking === null) {
-                    throw new HttpException('Payment booking not found', 409);
+                    if ($this->assets->findByInvoiceLink($invoiceId, $access) === null) {
+                        throw new HttpException('Payment booking not found', 409);
+                    }
+                    $sourceBooking = ['id' => 0];
                 }
-                $original = $this->bookings->find((int) $sourceBooking['id'], $access, true);
+                $original = (int) $sourceBooking['id'] > 0
+                    ? $this->bookings->find((int) $sourceBooking['id'], $access, true)
+                    : null;
                 if ($original === null || (string) $original['status'] !== 'POSTED') {
-                    throw new HttpException('Payment booking is not posted', 409);
+                    $original = null;
                 }
-                $entries = array_map(static fn (array $entry): array => [
+                $entries = $original === null ? [] : array_map(static fn (array $entry): array => [
                     'account_id' => (int) $entry['account_id'],
                     'side' => $entry['side'] === 'DEBIT' ? 'CREDIT' : 'DEBIT',
                     'amount' => (string) $entry['amount'],
@@ -256,7 +275,7 @@ final class PaymentService
                     'eur_category_id' => $entry['eur_category_id'] ?? null,
                     'description' => 'Zahlungsstorno: ' . (string) ($entry['description'] ?? ''),
                 ], $original['entries']);
-                $reversalId = $this->bookings->insert([
+                $reversalId = $original === null ? 0 : $this->bookings->insert([
                     'booking_number' => $this->bookings->reserveNumber((int) $period['year']),
                     'booking_date' => $date,
                     'voucher_date' => (string) $original['voucher_date'],
@@ -299,8 +318,10 @@ final class PaymentService
                     $invoiceStatus,
                     $access
                 );
-                $this->audit->log('booking', $reversalId, 'payment_reversal_created', $original, null, $access);
-                $reversals[] = $reversalId;
+                if ($reversalId > 0) {
+                    $this->audit->log('booking', $reversalId, 'payment_reversal_created', $original, null, $access);
+                    $reversals[] = $reversalId;
+                }
             }
             $this->payments->updateStatus($paymentId, 'REVERSED', $access);
             $reversed = $this->payments->find($paymentId, $access);
